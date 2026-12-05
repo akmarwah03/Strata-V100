@@ -4731,6 +4731,27 @@ bool FileExpertSource::pin_cache_complement(
                 return;
             }
 #endif
+            } else {
+                // GGUF in place (--resident-experts): release this layer's copied expert tensor pages from the OS page
+                // cache so copying the complement does not fill remaining RAM and collapse into reclaim/swap.
+                // Only drops whole pages inside the 3 expert tensors of `layer` (never touches PLE or dense shards).
+                const uint64_t page = (uint64_t) page_size;
+                for (int r = 0; r < 3; ++r) {
+                    const size_t ri = (size_t) (3 * layer + r);
+                    if (ri >= role_ptr_.size() || role_ptr_[ri] == nullptr) continue;
+                    const size_t fi = role_file_[ri];
+                    if (fi >= maps_.size() || maps_[fi].closed || maps_[fi].base == nullptr) continue;
+                    const uint64_t off = (uint64_t) (role_ptr_[ri] - maps_[fi].base);
+                    const uint64_t len = role_bytes_[ri] * (uint64_t) n_expert_;
+                    const uint64_t a = (off + page - 1) & ~(page - 1);
+                    const uint64_t b = (off + len) & ~(page - 1);
+                    if (b > a) {
+                        (void) madvise((void*) (maps_[fi].base + (size_t) a), (size_t) (b - a), MADV_DONTNEED);
+#if !defined(__APPLE__)
+                        if (maps_[fi].fd >= 0) (void) posix_fadvise(maps_[fi].fd, (off_t) a, (off_t) (b - a), POSIX_FADV_DONTNEED);
+#endif
+                    }
+                }
             }
 #endif
             const int64_t done = layers_done.fetch_add(1) + 1;

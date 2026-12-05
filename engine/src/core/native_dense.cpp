@@ -108,6 +108,23 @@ bool hc_q8_inject_env() {
     static const bool on = [] { const char* v = std::getenv("STRATA_HC_Q8_INJECT"); return v && v[0] == '1'; }();
     return on;
 }
+// STRATA_HC_Q8_SP=1: split-plane Q8_0 layout (int8 qs[nb*32] + fp16 d[nb], +0 MiB VRAM) for 16B-aligned Volta dp4a
+bool hc_q8_sp_env() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_HC_Q8_SP"); return v && v[0] == '1'; }();
+    return on;
+}
+std::vector<uint8_t> q8_0_to_split_plane(const uint8_t* src, uint64_t nb) {
+    std::vector<uint8_t> out(nb * 34);
+    uint8_t* qs = out.data();
+    uint8_t* ds = out.data() + nb * 32;
+    for (uint64_t b = 0; b < nb; ++b) {
+        const uint8_t* p = src + b * 34;
+        ds[b * 2 + 0] = p[0];
+        ds[b * 2 + 1] = p[1];
+        std::memcpy(qs + b * 32, p + 2, 32);
+    }
+    return out;
+}
 bool hc_q8_name(const std::string& name) {
     if (name == "output_hc_down.weight" || name == "output_hc_up.weight") return true;   // S25: the final mixer too
     if (name.rfind("blk.", 0) != 0) return false;
@@ -556,13 +573,16 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     if (tensor.shape[0] != (uint64_t) ref.ne0 || tensor.shape[1] != (uint64_t) ref.ne1 || ref.ne0 % 32 != 0) {
                         err = "native dense (STRATA_HC_Q8): incompatible matrix " + tensor.name; return false;
                     }
-                    const uint64_t bytes = (uint64_t) ref.ne0 / 32 * 34 * (uint64_t) ref.ne1;
+                    const uint64_t nb = (uint64_t) ref.ne0 / 32 * (uint64_t) ref.ne1;
+                    const uint64_t bytes = nb * 34;
                     void* p = nullptr;
                     std::vector<uint8_t> q8;
                     if (f32_inject) q8 = q8_0_of((const float*) gguf.tensor_data(tensor), (uint64_t) ref.ne0 * (uint64_t) ref.ne1);
+                    const uint8_t* src_ptr = f32_inject ? q8.data() : (const uint8_t*) gguf.tensor_data(tensor);
+                    std::vector<uint8_t> sp;
+                    if (hc_q8_sp_env()) { sp = q8_0_to_split_plane(src_ptr, nb); src_ptr = sp.data(); }
                     if (cudaMalloc(&p, bytes) != cudaSuccess ||
-                        cudaMemcpy(p, f32_inject ? (const void*) q8.data() : gguf.tensor_data(tensor), bytes,
-                                   cudaMemcpyHostToDevice) != cudaSuccess) {
+                        cudaMemcpy(p, src_ptr, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
                         err = "native dense (STRATA_HC_Q8) upload " + tensor.name; return false;
                     }
                     ref.hc_q8 = p;
@@ -593,7 +613,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 if (skipped) {
                     std::vector<uint16_t> host;
                     if (!table.read_bf16_host(name, host, err)) return false;
-                    const std::vector<uint8_t> q8 = q8_0_of_bf16(host.data(), (uint64_t) host.size());
+                    std::vector<uint8_t> q8 = q8_0_of_bf16(host.data(), (uint64_t) host.size());
+                    if (hc_q8_sp_env()) q8 = q8_0_to_split_plane(q8.data(), nb);
                     if (cudaMemcpy(p, q8.data(), bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
                         err = "native dense (STRATA_HC_Q8) upload " + name; return false;
                     }

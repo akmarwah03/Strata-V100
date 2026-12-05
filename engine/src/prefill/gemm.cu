@@ -902,17 +902,38 @@ bool Gemm::init(void* stream, int64_t scratch_elems, std::string& err) {
 // Pascal (6.x) has no tensor cores and cuBLAS has no BF16 GEMM for it (#395, measured NOT_SUPPORTED on a P40): both
 // operands are widened to fp32 by an exact shift and the product is cublasSgemm with the same fp32 accumulator.
 namespace {
+__device__ __forceinline__ float clamp_f16_finite(uint16_t b) {
+    float f = __uint_as_float((uint32_t) b << 16);
+    if (f > 65504.0f && !isinf(f)) f = 65504.0f;
+    else if (f < -65504.0f && !isinf(f)) f = -65504.0f;
+    return f;
+}
 __global__ void bf16_to_f16_kernel(const uint16_t* __restrict__ in, __half* __restrict__ out, int64_t n) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) {
-        float f = __uint_as_float((uint32_t) in[i] << 16);
-        if (f > 65504.0f && !isinf(f)) f = 65504.0f;
-        else if (f < -65504.0f && !isinf(f)) f = -65504.0f;
-        out[i] = __float2half_rn(f);
+    if (i < n) out[i] = __float2half_rn(clamp_f16_finite(in[i]));
+}
+__global__ void bf16_to_f16_vec8_kernel(const uint4* __restrict__ in, uint4* __restrict__ out, int64_t n8) {
+    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n8) {
+        const uint4 v = in[i];
+        auto cvt2 = [](uint32_t u) -> uint32_t {
+            __half2 h2 = __floats2half2_rn(clamp_f16_finite((uint16_t) (u & 0xffffu)),
+                                           clamp_f16_finite((uint16_t) (u >> 16)));
+            uint32_t r;
+            memcpy(&r, &h2, 4);
+            return r;
+        };
+        out[i] = make_uint4(cvt2(v.x), cvt2(v.y), cvt2(v.z), cvt2(v.w));
     }
 }
 void bf16_to_f16(const uint16_t* in, uint16_t* out, int64_t n, cudaStream_t st) {
     if (n <= 0) return;
+    if ((n & 7) == 0 && ((uintptr_t) in & 15) == 0 && ((uintptr_t) out & 15) == 0) {
+        const int64_t n8 = n >> 3;
+        bf16_to_f16_vec8_kernel<<<(unsigned) ((n8 + 255) / 256), 256, 0, st>>>(
+            reinterpret_cast<const uint4*>(in), reinterpret_cast<uint4*>(out), n8);
+        return;
+    }
     bf16_to_f16_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, st>>>(in, reinterpret_cast<__half*>(out), n);
 }
 #if defined(STRATA_EXPERIMENTAL_SM60)   // Pascal runs only the experimental build
@@ -1141,7 +1162,7 @@ bool Gemm::rdna2_sgemm(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
 #endif
 
 bool Gemm::bf16_converts_x() const {
-#if defined(__HIPCC__) || defined(STRATA_EXPERIMENTAL_SM60)
+#if defined(__HIPCC__)
     return false;
 #else
     return bf16_path() == 1;
@@ -1206,14 +1227,15 @@ void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64
         // no room even for a tile says so.  A single output row stays cuBLAS's GEMV for path 1 (faster than the
         // conversions).  Every tile is a disjoint block of Y, so each gets the caller's beta.
         const int mult = path == 2 ? 2 : 1;   // 2-byte elements per converted value
+        const bool direct_x = (path == 1 && x_f16);
         int64_t w_rows = N;
-        int64_t x_rows = std::max<int64_t>(1, std::min<int64_t>(T, kXSliceElems / K));
+        int64_t x_rows = direct_x ? T : std::max<int64_t>(1, std::min<int64_t>(T, kXSliceElems / K));
         bool fit = false;
         for (;;) {
-            if (grow(tc_w_, tc_w_elems_, mult * w_rows * K) && grow(tc_x_, tc_x_elems_, mult * x_rows * K)) { fit = true; break; }
-            if (w_rows <= 64 && x_rows <= 64) break;
+            if (grow(tc_w_, tc_w_elems_, mult * w_rows * K) && (direct_x || grow(tc_x_, tc_x_elems_, mult * x_rows * K))) { fit = true; break; }
+            if (w_rows <= 64 && (direct_x || x_rows <= 64)) break;
             w_rows = std::max<int64_t>(std::min<int64_t>(w_rows, 64), w_rows / 2);
-            x_rows = std::max<int64_t>(std::min<int64_t>(x_rows, 64), x_rows / 2);
+            if (!direct_x) x_rows = std::max<int64_t>(std::min<int64_t>(x_rows, 64), x_rows / 2);
         }
         if (!fit && path == 2) {   // Pascal has no BF16 cuBLAS call to fall back to; Volta keeps its raw one below
             std::fprintf(stderr, "prefill gemm: no GPU memory left for the %s conversion buffers of a %lld x %lld BF16 weight "

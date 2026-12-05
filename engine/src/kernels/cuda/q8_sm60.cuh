@@ -81,17 +81,37 @@ __global__ void kernel(const int8_t* __restrict__ qs, const half* __restrict__ d
         if (row < n_out) {
             const int4* w = reinterpret_cast<const int4*>(qs + std::size_t(row) * n_in);
             const half* d = dpl + std::size_t(row) * nb;
-            for (int c = lane; c < nch; c += TPR) {
-                const int4 wv = __ldg(w + c);
-                const float dw = __half2float(d[c >> 1]);
+            if constexpr (NCOLS <= 2) {
+                const bool even_lane = (lane & 1) == 0;
+                for (int c = lane; c < nch; c += TPR) {
+                    const int4 wv = __ldg(w + c);
+                    const float dw = even_lane ? __half2float(__ldg(d + (c >> 1))) : 0.0f;
 #pragma unroll
-                for (int j = 0; j < NCOLS; ++j) {
-                    const int4 xv = reinterpret_cast<const int4*>(sx + std::size_t(j) * n_in)[c];
-                    int s = STRATA_DP4A(wv.x, xv.x, 0);
-                    s = STRATA_DP4A(wv.y, xv.y, s);
-                    s = STRATA_DP4A(wv.z, xv.z, s);
-                    s = STRATA_DP4A(wv.w, xv.w, s);
-                    acc[j] += dw * sd[j * nb + (c >> 1)] * float(s);
+                    for (int j = 0; j < NCOLS; ++j) {
+                        const int4 xv = reinterpret_cast<const int4*>(sx + std::size_t(j) * n_in)[c];
+                        int s = STRATA_DP4A(wv.x, xv.x, 0);
+                        s = STRATA_DP4A(wv.y, xv.y, s);
+                        s = STRATA_DP4A(wv.z, xv.z, s);
+                        s = STRATA_DP4A(wv.w, xv.w, s);
+                        const int s_hi = __shfl_down_sync(0xffffffffu, s, 1, TPR);
+                        if (even_lane) {
+                            acc[j] = fmaf(dw * sd[j * nb + (c >> 1)], float(s + s_hi), acc[j]);
+                        }
+                    }
+                }
+            } else {
+                for (int c = lane; c < nch; c += TPR) {
+                    const int4 wv = __ldg(w + c);
+                    const float dw = __half2float(__ldg(d + (c >> 1)));
+#pragma unroll
+                    for (int j = 0; j < NCOLS; ++j) {
+                        const int4 xv = reinterpret_cast<const int4*>(sx + std::size_t(j) * n_in)[c];
+                        int s = STRATA_DP4A(wv.x, xv.x, 0);
+                        s = STRATA_DP4A(wv.y, xv.y, s);
+                        s = STRATA_DP4A(wv.z, xv.z, s);
+                        s = STRATA_DP4A(wv.w, xv.w, s);
+                        acc[j] = fmaf(dw * sd[j * nb + (c >> 1)], float(s), acc[j]);
+                    }
                 }
             }
         }
@@ -99,7 +119,7 @@ __global__ void kernel(const int8_t* __restrict__ qs, const half* __restrict__ d
         for (int j = 0; j < NCOLS; ++j) {                                       // every lane takes part, row or not
             float v = acc[j];
 #pragma unroll
-            for (int o = TPR / 2; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, TPR);
+            for (int o = TPR / 2; o >= (NCOLS <= 2 ? 2 : 1); o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, TPR);
             if (lane == 0 && row < n_out) y[std::size_t(j) * n_out + row] = v;
         }
     }

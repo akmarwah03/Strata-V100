@@ -578,6 +578,15 @@ void PleTable::prefetch_rows(const uint32_t* rows16) {
         }
         if (n > 0) (void) PrefetchVirtualMemory(GetCurrentProcess(), n, ranges, 0);
     }
+#elif defined(__linux__)
+    if (impl_->data != nullptr && g_ple_prefetch && !impl_->locked && !impl_->faulted) {
+        for (int h = 0; h < PLE_N_HEADS; ++h) {
+            if (rows16[h] >= impl_->n_rows) continue;
+            const uintptr_t r0 = (uintptr_t) (impl_->data + (size_t) rows16[h] * impl_->rb);
+            const uintptr_t p0 = r0 & ~(uintptr_t) 4095;
+            (void) madvise((void*) p0, (size_t) (r0 + impl_->rb - p0), MADV_WILLNEED);
+        }
+    }
 #endif
 }
 
@@ -657,6 +666,15 @@ bool PleTable::issue(const uint32_t* rows16) {
             ++n;
         }
         if (n > 0) (void) PrefetchVirtualMemory(GetCurrentProcess(), n, ranges, 0);
+    }
+#elif defined(__linux__)
+    if (impl_->data != nullptr && g_ple_prefetch && !impl_->locked && !impl_->faulted) {
+        for (int h = 0; h < PLE_N_HEADS; ++h) {
+            if (rows16[h] >= impl_->n_rows) continue;
+            const uintptr_t r0 = (uintptr_t) (impl_->data + (size_t) rows16[h] * impl_->rb);
+            const uintptr_t p0 = r0 & ~(uintptr_t) 4095;
+            (void) madvise((void*) p0, (size_t) (r0 + impl_->rb - p0), MADV_WILLNEED);
+        }
     }
 #endif
     impl_->pending = true;
@@ -801,33 +819,77 @@ bool PleTable::gather_batch(const uint32_t* rows, size_t n_tokens, float* out, s
             impl_->bytes_read += valid_rows.load(std::memory_order_relaxed) * (uint64_t) rb;
             return true;
         }
-        hint(0, std::min(n, kWin));
-        for (size_t w = 0; w < n; w += kWin) {
-            if (w + kWin < n) hint(w + kWin, std::min(n, w + 2 * kWin));
-            const size_t e = std::min(n, w + kWin);
-            const size_t cnt = e - w;
-            const unsigned use_thr = std::min<unsigned>(n_thr, (unsigned) ((cnt + 255) / 256));
-            if (use_thr <= 1u) {
-                uint64_t ok = 0;
-                for (size_t i = w; i < e; ++i) ok += decode_fn(rows[i], out + i * PLE_HEAD_DIM) ? 1u : 0u;
-                valid_rows.fetch_add(ok, std::memory_order_relaxed);
+        // Low-RAM mmap path: deduplicate and sort unique rows in ascending file-offset order, then overlap
+        // deduplicated page-level MADV_WILLNEED prefetch with parallel decode/scatter across up to 6 threads.
+        struct PleItem { uint32_t row; uint32_t idx; };
+        std::vector<PleItem> items;
+        items.reserve(n);
+        uint64_t ok_cnt = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (rows[i] >= n_rows) {
+                std::memset(out + i * PLE_HEAD_DIM, 0, (size_t) PLE_HEAD_DIM * sizeof(float));
             } else {
-                std::vector<std::thread> workers;
-                workers.reserve(use_thr - 1u);
-                auto work = [&](unsigned tid) {
-                    const size_t lo = w + (cnt * tid) / use_thr;
-                    const size_t hi = w + (cnt * (tid + 1u)) / use_thr;
-                    uint64_t ok = 0;
-                    for (size_t i = lo; i < hi; ++i) ok += decode_fn(rows[i], out + i * PLE_HEAD_DIM) ? 1u : 0u;
-                    valid_rows.fetch_add(ok, std::memory_order_relaxed);
-                };
-                for (unsigned tid = 1u; tid < use_thr; ++tid) workers.emplace_back(work, tid);
-                work(0u);
-                for (auto& th : workers) th.join();
+                items.push_back({rows[i], (uint32_t) i});
+                ++ok_cnt;
             }
+        }
+        std::sort(items.begin(), items.end(), [](const PleItem& a, const PleItem& b) { return a.row < b.row; });
+        std::vector<uint32_t> uniq, ustart;
+        uniq.reserve(items.size() / 2 + 1);
+        ustart.reserve(items.size() / 2 + 2);
+        for (size_t i = 0; i < items.size(); ) {
+            const uint32_t r = items[i].row;
+            uniq.push_back(r);
+            ustart.push_back((uint32_t) i);
+            while (i < items.size() && items[i].row == r) ++i;
+        }
+        ustart.push_back((uint32_t) items.size());
+        const size_t U = uniq.size();
+        constexpr size_t kUWin = 16384;
+        auto hint_u = [&](size_t a, size_t b) {
+#if defined(_WIN32)
+            std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
+            ranges.reserve(b - a);
+            for (size_t i = a; i < b; ++i)
+                ranges.push_back({(PVOID) (data + (size_t) uniq[i] * rb), rb});
+            if (!ranges.empty()) (void) PrefetchVirtualMemory(GetCurrentProcess(), (ULONG_PTR) ranges.size(), ranges.data(), 0);
+#else
+            uintptr_t last_p = 0;
+            for (size_t i = a; i < b; ++i) {
+                const uintptr_t r0 = (uintptr_t) (data + (size_t) uniq[i] * rb);
+                const uintptr_t p0 = r0 & ~(uintptr_t) 4095;
+                const size_t len = (size_t) (r0 + rb - p0);
+                if (p0 == last_p && len <= 4096) continue;
+                last_p = p0;
+                (void) madvise((void*) p0, len, MADV_WILLNEED);
+            }
+#endif
+        };
+        const unsigned use_thr = std::min<unsigned>(6u, n_thr);
+        if (U > 0) hint_u(0, std::min(U, kUWin));
+        for (size_t w = 0; w < U; w += kUWin) {
+            const size_t e = std::min(U, w + kUWin);
+            std::thread pref;
+            if (e < U) pref = std::thread([&]() { hint_u(e, std::min(U, e + kUWin)); });
+            auto work = [&](unsigned tid) {
+                const size_t lo = w + ((e - w) * tid) / use_thr;
+                const size_t hi = w + ((e - w) * (tid + 1u)) / use_thr;
+                float tmp[PLE_HEAD_DIM];
+                for (size_t u = lo; u < hi; ++u) {
+                    impl_->decode(data + (size_t) uniq[u] * rb, tmp);
+                    for (uint32_t k = ustart[u]; k < ustart[u + 1]; ++k)
+                        std::memcpy(out + (size_t) items[k].idx * PLE_HEAD_DIM, tmp, (size_t) PLE_HEAD_DIM * sizeof(float));
+                }
+            };
+            std::vector<std::thread> workers;
+            workers.reserve(use_thr - 1u);
+            for (unsigned tid = 1u; tid < use_thr; ++tid) workers.emplace_back(work, tid);
+            work(0u);
+            for (auto& th : workers) th.join();
+            if (pref.joinable()) pref.join();
             strata::core::progress_beat();
         }
-        impl_->bytes_read += valid_rows.load(std::memory_order_relaxed) * (uint64_t) rb;
+        impl_->bytes_read += ok_cnt * (uint64_t) rb;
         return true;
     }
     hint(0, std::min(n, kWin));
@@ -844,17 +906,91 @@ bool PleTable::gather_raw_iq4nl(const uint32_t* rows, size_t n_tokens, uint8_t* 
     std::lock_guard<std::recursive_mutex> lk(impl_->mu);
     if (impl_->data == nullptr || impl_->fmt->id != PleFormat::IQ4_NL || impl_->rb != PLE_ROW_BYTES) return false;
     const size_t n = n_tokens * (size_t) PLE_N_HEADS;
+    const uint8_t* data = impl_->data;
+    const uint64_t n_rows = impl_->n_rows;
+    auto write_zero_row = [](uint8_t* o) {
+        // a row past the table reads as +0.0f (read_row): scale 0 and code 8 (value +1) in every nibble decode to +0.0f
+        // on the device, where all-zero bytes would decode to -0.0f (scale 0 times code 0's value -127)
+        for (int b = 0; b < PLE_HEAD_DIM / 32; ++b) {
+            uint8_t* blk = o + (size_t) b * 18;
+            std::memset(blk, 0, 2);
+            std::memset(blk + 2, 0x88, 16);
+        }
+    };
+    const bool in_ram = impl_->locked || impl_->faulted;
+    const unsigned max_thr = std::thread::hardware_concurrency();
+    if (!in_ram && n >= 2048 && max_thr > 1u) {
+        // Sorted-unique + overlapped page-level MADV_WILLNEED + 6T parallel scatter (bit-exact with serial loop).
+        struct PleItem { uint32_t row; uint32_t idx; };
+        std::vector<PleItem> items;
+        items.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            if (rows[i] >= n_rows) write_zero_row(out + i * PLE_ROW_BYTES);
+            else items.push_back({rows[i], (uint32_t) i});
+        }
+        std::sort(items.begin(), items.end(), [](const PleItem& a, const PleItem& b) { return a.row < b.row; });
+        std::vector<uint32_t> uniq, ustart;
+        uniq.reserve(items.size() / 2 + 1);
+        ustart.reserve(items.size() / 2 + 2);
+        for (size_t i = 0; i < items.size(); ) {
+            const uint32_t r = items[i].row;
+            uniq.push_back(r);
+            ustart.push_back((uint32_t) i);
+            while (i < items.size() && items[i].row == r) ++i;
+        }
+        ustart.push_back((uint32_t) items.size());
+        const size_t U = uniq.size();
+        constexpr size_t kUWin = 16384;
+        auto hint_u = [&](size_t a, size_t b) {
+#if defined(_WIN32)
+            std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
+            ranges.reserve(b - a);
+            for (size_t i = a; i < b; ++i)
+                ranges.push_back({(PVOID) (data + (size_t) uniq[i] * PLE_ROW_BYTES), PLE_ROW_BYTES});
+            if (!ranges.empty()) (void) PrefetchVirtualMemory(GetCurrentProcess(), (ULONG_PTR) ranges.size(), ranges.data(), 0);
+#else
+            uintptr_t last_p = 0;
+            for (size_t i = a; i < b; ++i) {
+                const uintptr_t r0 = (uintptr_t) (data + (size_t) uniq[i] * PLE_ROW_BYTES);
+                const uintptr_t p0 = r0 & ~(uintptr_t) 4095;
+                const size_t len = (size_t) (r0 + PLE_ROW_BYTES - p0);
+                if (p0 == last_p && len <= 4096) continue;
+                last_p = p0;
+                (void) madvise((void*) p0, len, MADV_WILLNEED);
+            }
+#endif
+        };
+        const unsigned use_thr = std::min<unsigned>(6u, max_thr);
+        if (U > 0) hint_u(0, std::min(U, kUWin));
+        for (size_t w = 0; w < U; w += kUWin) {
+            const size_t e = std::min(U, w + kUWin);
+            std::thread pref;
+            if (e < U) pref = std::thread([&]() { hint_u(e, std::min(U, e + kUWin)); });
+            auto work = [&](unsigned tid) {
+                const size_t lo = w + ((e - w) * tid) / use_thr;
+                const size_t hi = w + ((e - w) * (tid + 1u)) / use_thr;
+                uint8_t tmp[PLE_ROW_BYTES];
+                for (size_t u = lo; u < hi; ++u) {
+                    std::memcpy(tmp, data + (size_t) uniq[u] * PLE_ROW_BYTES, PLE_ROW_BYTES);
+                    for (uint32_t k = ustart[u]; k < ustart[u + 1]; ++k)
+                        std::memcpy(out + (size_t) items[k].idx * PLE_ROW_BYTES, tmp, PLE_ROW_BYTES);
+                }
+            };
+            std::vector<std::thread> workers;
+            workers.reserve(use_thr - 1u);
+            for (unsigned tid = 1u; tid < use_thr; ++tid) workers.emplace_back(work, tid);
+            work(0u);
+            for (auto& th : workers) th.join();
+            if (pref.joinable()) pref.join();
+            strata::core::progress_beat();
+        }
+        impl_->bytes_read += (uint64_t) n * PLE_ROW_BYTES;
+        return true;
+    }
     for (size_t i = 0; i < n; ++i) {
         uint8_t* o = out + i * PLE_ROW_BYTES;
-        if (rows[i] >= impl_->n_rows) {
-            // a row past the table reads as +0.0f (read_row): scale 0 and code 8 (value +1) in every nibble decode to +0.0f
-            // on the device, where all-zero bytes would decode to -0.0f (scale 0 times code 0's value -127)
-            for (int b = 0; b < PLE_HEAD_DIM / 32; ++b) {
-                uint8_t* blk = o + (size_t) b * 18;
-                std::memset(blk, 0, 2);
-                std::memset(blk + 2, 0x88, 16);
-            }
-        } else std::memcpy(o, impl_->data + (size_t) rows[i] * PLE_ROW_BYTES, PLE_ROW_BYTES);
+        if (rows[i] >= n_rows) write_zero_row(o);
+        else std::memcpy(o, data + (size_t) rows[i] * PLE_ROW_BYTES, PLE_ROW_BYTES);
     }
     impl_->bytes_read += (uint64_t) n * PLE_ROW_BYTES;
     return true;
@@ -916,6 +1052,15 @@ void PleTable::gather(const uint32_t* rows16, float* out2560) const {
             ++n;
         }
         if (n > 0) (void) PrefetchVirtualMemory(GetCurrentProcess(), n, ranges, 0);
+    }
+#elif defined(__linux__)
+    if (impl_->data != nullptr && g_ple_prefetch && !impl_->locked && !impl_->faulted) {
+        for (int h = 0; h < PLE_N_HEADS; ++h) {
+            if (rows16[h] >= impl_->n_rows) continue;
+            const uintptr_t r0 = (uintptr_t) (impl_->data + (size_t) rows16[h] * impl_->rb);
+            const uintptr_t p0 = r0 & ~(uintptr_t) 4095;
+            (void) madvise((void*) p0, (size_t) (r0 + impl_->rb - p0), MADV_WILLNEED);
+        }
     }
 #endif
     // HEAD-SLOWEST, which is what `ggml_get_rows` does and what the source's own comment says: head h's 160

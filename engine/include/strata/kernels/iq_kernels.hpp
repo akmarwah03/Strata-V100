@@ -189,8 +189,14 @@ bool native_expert_expdec_takes(const NativeExpertLayout& L, bool& gu, bool& dow
 /// Volta prompt experts (STRATA_PF_WMMA): Y[rows of expert e] = X[rows] . W_e^T for a group of experts, W_e at
 /// W + e * expert_bytes (n_out rows of K values of type ty, GGUF blocks), X FP16 (ldx), rows bounds[e]..bounds[e+1],
 /// Y FP32 (ldy).  FP16 tensor cores, FP32 sums.  false: not launched (shape or type not covered).  CUDA only.
+struct WmmaPtrTable {
+    const uint8_t* p[16];
+};
 bool gemm_iq_f16_grouped(int ty, const void* W, size_t expert_bytes, int n_out, int K, const void* X, int ldx,
                          const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream);
+/// Same as gemm_iq_f16_grouped, reading each expert directly from ptrs.p[e] (zero-copy for resident VRAM experts).
+bool gemm_iq_f16_grouped_ptrs(int ty, const WmmaPtrTable& ptrs, int n_out, int K, const void* X, int ldx,
+                              const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream);
 void iq_set_old_kernels(bool old);
 bool iq_old_kernels();
 

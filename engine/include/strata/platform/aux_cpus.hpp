@@ -262,6 +262,20 @@ inline void pin_current_thread() {
     if (s.owned.find(tid) == s.owned.end()) detail::move_locked(s, tid);
 }
 
+/// Restores the calling thread's affinity to all allowed CPUs of the process (for bursty parallel helpers such as
+/// large-prompt PLE gather when the CPU expert pool is idle, which would otherwise inherit a single CPU from host/aux).
+inline void unpin_to_allowed() {
+    detail::State& s = detail::state();
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    {
+        std::lock_guard<std::mutex> lk(s.mu);
+        if (s.allowed.empty()) return;
+        for (int c : s.allowed) CPU_SET(c, &mask);
+    }
+    (void) sched_setaffinity(0, sizeof mask, &mask);
+}
+
 /// Puts back the placement every moved thread had.  Returns how many were restored.
 inline int restore() {
     detail::State& s = detail::state();
@@ -413,6 +427,7 @@ inline bool configure(const std::string& spec, std::string& err) {
 inline void note_owned_thread() {}
 inline int sweep() { return 0; }
 inline void pin_current_thread() {}
+inline void unpin_to_allowed() {}
 inline int restore() { return 0; }
 inline void set_enabled(bool) {}
 inline bool enabled() { return false; }

@@ -1862,14 +1862,341 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
         }
 }
 
+// Volta sm_70 single-FP16-Q/P fast path for INT8 KV (KV_MODE == 1, opt-in STRATA_QSA_PF_F16Q=1):
+// Unions disjoint SMEM lifetimes (k/s and part/v) and drops S.ql -> ~28.1 KB SMEM -> 3 blocks/SM
+// (3x the original 1-block/SM occupancy on V100 96 KB SMEM) and halves m8n8k4 passes in Q.K and P.V.
+struct Smem70F16Q {
+    static constexpr int KROW = HD + 16;
+    static constexpr int VROW = HD + 16;
+    __half qh[16][QS];
+    union {
+        int8_t k[CH][KROW];
+        float s[16][CH + 4];
+    } ks_u;
+    union {
+        float part[4][16][CH + 4];
+        int8_t v[CH][VROW];
+    } pv_u;
+    float ks[CH][4];
+    float vs[CH][4];
+    float qmax[THREADS / 32];
+    float alpha[16];
+    float lsum[16];
+    float mrow[16];
+    long long row[2][CH];
+};
+
+template <bool SPLIT = false>
+__global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const float* __restrict__ q, QsaAttnPools p,
+                                                                          const int32_t* __restrict__ ids,
+                                                                          const int32_t* __restrict__ steps, int n_kv_heads,
+                                                                          int page_size, float scale_log2,
+                                                                          float* __restrict__ attn, int cap) {
+    extern __shared__ __align__(16) unsigned char smem_raw[];
+    Smem70F16Q& S = *reinterpret_cast<Smem70F16Q*>(smem_raw);
+    const int qi = blockIdx.x, kvh = blockIdx.y;
+    const int sp = SPLIT ? (int) blockIdx.z : 0;
+    const int nsp = SPLIT ? (int) gridDim.z : 1;
+    const int n_head = n_kv_heads * G;
+    q += (size_t) qi * n_head * HD + (size_t) kvh * G * HD;
+    float* pacc = SPLIT ? (attn + (size_t) (qi * nsp + sp) * n_head * (HD + 2) + (size_t) kvh * G * HD)
+                        : (attn + (size_t) qi * n_head * HD + (size_t) kvh * G * HD);
+    float* pml = SPLIT ? (attn + (size_t) (qi * nsp + sp) * n_head * (HD + 2) + (size_t) n_head * HD + (size_t) kvh * G * 2)
+                       : nullptr;
+    ids += (size_t) qi * cap;
+    const int n = __ldg(steps + (size_t) qi * kStepCount + kStepWidth);
+    const int n_all = (n + CH - 1) / CH;
+    const int per = SPLIT ? (n_all + nsp - 1) / nsp : n_all;
+    const int ci0 = SPLIT ? sp * per : 0;
+    const int ci1 = SPLIT ? min(n_all, ci0 + per) : n_all;
+    const int c_begin = ci0 * CH;
+    const int c_end = min(n, ci1 * CH);
+    const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
+    if constexpr (SPLIT) {
+        if (ci0 >= ci1) {
+            for (int i = t; i < G * HD; i += THREADS) pacc[i] = 0.0f;
+            if (t < G) { pml[2 * t] = -INFINITY; pml[2 * t + 1] = 0.0f; }
+            return;
+        }
+    }
+    const int qp = (lane >> 2) & 3, jj = (lane & 3) + 4 * (lane >> 4);
+    const int crow = (lane & 1) + 4 * (lane >> 4);
+    const int ccol = lane & 2;
+
+    float qm = 0.0f;
+    for (int i = t; i < G * HD; i += THREADS) qm = fmaxf(qm, fabsf(q[i]));
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) qm = fmaxf(qm, __shfl_xor_sync(0xffffffffu, qm, o));
+    if (lane == 0) S.qmax[warp] = qm;
+    __syncthreads();
+    qm = fmaxf(fmaxf(S.qmax[0], S.qmax[1]), fmaxf(S.qmax[2], S.qmax[3]));
+    int qe = 0;
+    if (qm > 0.0f) frexpf(qm, &qe);
+    const float qup = ldexpf(1.0f, 14 - qe), qdown = ldexpf(scale_log2, qe - 14);
+    for (int i = t; i < 16 * HD; i += THREADS) {
+        const int h = i / HD, d = i % HD;
+        const float x = h < G ? q[(size_t) h * HD + d] * qup : 0.0f;
+        S.qh[h][d] = __float2half_rn(x);
+    }
+    if (t < 16) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
+
+    float acc[2][2][8];
+#pragma unroll
+    for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+        for (int nt = 0; nt < 2; ++nt)
+#pragma unroll
+            for (int i = 0; i < 8; ++i) acc[rb][nt][i] = 0.0f;
+
+    int rbuf = 0;
+    if (t < CH) {
+        long long r = -1;
+        const int idx = c_begin + t;
+        if (idx < c_end) {
+            const int cell = ids[idx];
+            const long long page = (long long) p.page_table[cell / page_size];
+            if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
+        }
+        S.row[0][t] = r;
+    }
+    constexpr int KPIECES = HD / 16;
+    constexpr int KPT = (CH * KPIECES + THREADS - 1) / THREADS;
+    for (int c0 = c_begin; c0 < c_end; c0 += CH, rbuf ^= 1) {
+        const int nh = min(CH, c_end - c0);
+        __syncthreads();
+        // Stage K + scales (V is staged into pv_u.v after softmax frees pv_u.part)
+        {
+            uint4 kx[KPT];
+            int kc[KPT], kp[KPT];
+#pragma unroll
+            for (int s = 0; s < KPT; ++s) {
+                const int i = t + s * THREADS;
+                kc[s] = i / KPIECES; kp[s] = i % KPIECES;
+                const long long r = S.row[rbuf][kc[s]];
+                kx[s] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.k_q + r * HD) + kp[s]) : make_uint4(0, 0, 0, 0);
+            }
+#pragma unroll
+            for (int s = 0; s < KPT; ++s)
+                *reinterpret_cast<uint4*>(reinterpret_cast<unsigned char*>(&S.ks_u.k[kc[s]][0]) + kp[s] * 16) = kx[s];
+            for (int i = t; i < CH * 4; i += THREADS) {
+                const int c = i / 4, g = i % 4;
+                const long long r = S.row[rbuf][c];
+                float a = 0.0f, b = 0.0f;
+                if (r >= 0) {
+                    a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
+                    b = __half2float(__ushort_as_half(p.v_scale[r * (HD / KV_Q8_GROUP) + g]));
+                }
+                S.ks[c][g] = a;
+                S.vs[c][g] = b;
+            }
+        }
+        __syncthreads();
+        // Q.K (reads ks_u.k, writes pv_u.part)
+        {
+            float tg[2][8];
+#pragma unroll
+            for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+                for (int i = 0; i < 8; ++i) tg[rb][i] = 0.0f;
+            const int cell_b = qp * 8 + jj;
+#pragma unroll
+            for (int ks = 0; ks < 16; ++ks) {
+                const int d0 = warp * 64 + ks * 4;
+                const uint32_t raw = *reinterpret_cast<const uint32_t*>(&S.ks_u.k[cell_b][d0]);
+                const uint32_t b0 = i8x2_to_h2(raw & 0xffffu);
+                const uint32_t b1 = i8x2_to_h2(raw >> 16);
+#pragma unroll
+                for (int rb = 0; rb < 2; ++rb) {
+                    const uint2 ah = *reinterpret_cast<const uint2*>(&S.qh[rb * 8 + jj][d0]);
+                    mma884(tg[rb], ah.x, ah.y, b0, b1);
+                }
+            }
+            __syncthreads(); // ks_u.k is dead; safe for softmax to overwrite ks_u.s after pv_u.part is written
+#pragma unroll
+            for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+                for (int i = 0; i < 8; ++i) {
+                    const int row = rb * 8 + crow + 2 * ((i >> 1) & 1);
+                    const int cell = qp * 8 + ccol + 4 * (i >> 2) + (i & 1);
+                    S.pv_u.part[warp][row][cell] = tg[rb][i] * S.ks[cell][warp];
+                }
+        }
+        // Issue V global loads into registers before softmax so V latency hides under softmax
+        uint4 vx[KPT];
+#pragma unroll
+        for (int s = 0; s < KPT; ++s) {
+            const int i = t + s * THREADS;
+            const int vc = i / KPIECES, vp = i % KPIECES;
+            const long long r = S.row[rbuf][vc];
+            vx[s] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.v_q + r * HD) + vp) : make_uint4(0, 0, 0, 0);
+        }
+        __syncthreads();
+        // Online softmax (reads pv_u.part, writes ks_u.s)
+        {
+            constexpr int PER = CH / 8;
+            const int r = t >> 3, sub = t & 7;
+            float x[PER], mx = -INFINITY;
+#pragma unroll
+            for (int j = 0; j < PER; ++j) {
+                const int c = sub * PER + j;
+                const float sum4 = ((S.pv_u.part[0][r][c] + S.pv_u.part[1][r][c]) + S.pv_u.part[2][r][c]) + S.pv_u.part[3][r][c];
+                x[j] = c < nh ? sum4 * qdown : -INFINITY;
+                mx = fmaxf(mx, x[j]);
+            }
+#pragma unroll
+            for (int o = 1; o < 8; o <<= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+            const float m_old = S.mrow[r];
+            const float m_new = fmaxf(m_old, mx);
+            float sum = 0.0f;
+#pragma unroll
+            for (int j = 0; j < PER; ++j) {
+                const float e = x[j] == -INFINITY ? 0.0f : exp2f(x[j] - m_new);
+                S.ks_u.s[r][sub * PER + j] = e;
+                sum += e;
+            }
+#pragma unroll
+            for (int o = 1; o < 8; o <<= 1) sum += __shfl_xor_sync(0xffffffffu, sum, o);
+            __syncwarp();
+            if (sub == 0) {
+                const float a = m_old == -INFINITY ? 0.0f : exp2f(m_old - m_new);
+                S.alpha[r] = a;
+                S.lsum[r] = fmaf(S.lsum[r], a, sum);
+                S.mrow[r] = m_new;
+            }
+        }
+        __syncthreads();
+        // Store prefetched V into pv_u.v (pv_u.part is now dead)
+#pragma unroll
+        for (int s = 0; s < KPT; ++s) {
+            const int i = t + s * THREADS;
+            const int vc = i / KPIECES, vp = i % KPIECES;
+            *reinterpret_cast<uint4*>(reinterpret_cast<unsigned char*>(&S.pv_u.v[vc][0]) + vp * 16) = vx[s];
+        }
+        __syncthreads();
+        // P.V (reads ks_u.s and pv_u.v)
+        {
+            float vmax = 0.0f;
+#pragma unroll
+            for (int c = lane; c < CH; c += 32) vmax = fmaxf(vmax, S.vs[c][warp]);
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
+            const float vup = vmax > 0.0f ? 16384.0f / vmax : 0.0f, vdown = vmax * (1.0f / 16384.0f);
+            float tmp[2][2][8];
+#pragma unroll
+            for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+                for (int nt = 0; nt < 2; ++nt)
+#pragma unroll
+                    for (int i = 0; i < 8; ++i) tmp[rb][nt][i] = 0.0f;
+#pragma unroll
+            for (int ks = 0; ks < CH / 4; ++ks) {
+                const int cc0 = ks * 4;
+                float w[4];
+#pragma unroll
+                for (int e = 0; e < 4; ++e) w[e] = S.vs[cc0 + e][warp] * vup;
+                uint2 ah[2];
+#pragma unroll
+                for (int rb = 0; rb < 2; ++rb) {
+                    const float4 pv = *reinterpret_cast<const float4*>(&S.ks_u.s[rb * 8 + jj][cc0]);
+                    ah[rb].x = pack_h2(pv.x * w[0], pv.y * w[1]);
+                    ah[rb].y = pack_h2(pv.z * w[2], pv.w * w[3]);
+                }
+#pragma unroll
+                for (int nt = 0; nt < 2; ++nt) {
+                    const int d = warp * 64 + qp * 16 + nt * 8 + jj;
+                    const uint32_t x0 = (uint8_t) S.pv_u.v[cc0][d] | ((uint32_t) (uint8_t) S.pv_u.v[cc0 + 1][d] << 8);
+                    const uint32_t x1 = (uint8_t) S.pv_u.v[cc0 + 2][d] | ((uint32_t) (uint8_t) S.pv_u.v[cc0 + 3][d] << 8);
+                    const uint32_t b0 = i8x2_to_h2(x0);
+                    const uint32_t b1 = i8x2_to_h2(x1);
+#pragma unroll
+                    for (int rb = 0; rb < 2; ++rb) mma884(tmp[rb][nt], ah[rb].x, ah[rb].y, b0, b1);
+                }
+            }
+#pragma unroll
+            for (int rb = 0; rb < 2; ++rb) {
+                float a_[2];
+                a_[0] = S.alpha[rb * 8 + crow];
+                a_[1] = S.alpha[rb * 8 + crow + 2];
+#pragma unroll
+                for (int nt = 0; nt < 2; ++nt)
+#pragma unroll
+                    for (int i = 0; i < 8; ++i)
+                        acc[rb][nt][i] = fmaf(acc[rb][nt][i], a_[(i >> 1) & 1], tmp[rb][nt][i] * vdown);
+            }
+        }
+        if (c0 + CH < c_end && t < CH) {
+            long long r = -1;
+            const int idx = c0 + CH + t;
+            if (idx < c_end) {
+                const int cell = ids[idx];
+                const long long page = (long long) p.page_table[cell / page_size];
+                if (page >= 0) r = (page * n_kv_heads + kvh) * page_size + (cell % page_size);
+            }
+            S.row[rbuf ^ 1][t] = r;
+        }
+    }
+    __syncthreads();
+#pragma unroll
+    for (int rb = 0; rb < 2; ++rb)
+#pragma unroll
+        for (int h = 0; h < 2; ++h) {
+            const int row = rb * 8 + crow + 2 * h;
+            if (row >= G) continue;
+            const float inv = SPLIT ? 1.0f : (S.lsum[row] > 0.0f ? 1.0f / S.lsum[row] : 0.0f);
+#pragma unroll
+            for (int nt = 0; nt < 2; ++nt)
+#pragma unroll
+                for (int hh = 0; hh < 2; ++hh) {
+                    const int i = hh * 4 + h * 2;
+                    const int d = warp * 64 + qp * 16 + nt * 8 + ccol + 4 * hh;
+                    *reinterpret_cast<float2*>(pacc + (size_t) row * HD + d) =
+                        make_float2(acc[rb][nt][i] * inv, acc[rb][nt][i + 1] * inv);
+                }
+        }
+    if constexpr (SPLIT) {
+        if (t < G) { pml[2 * t] = S.mrow[t]; pml[2 * t + 1] = S.lsum[t]; }
+    }
+}
+
 template <int KV_MODE>
 bool launch70(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
               const QsaShapes& s, float* attn, int64_t n_q, cudaStream_t st) {
     static bool attr[64] = {};
+    static bool attr_f16q[64] = {};
     int dev = 0;
     cudaGetDevice(&dev);
-    const int bytes = (int) sizeof(Smem70<KV_MODE>);
     if (dev < 0 || dev >= 64) return false;
+    const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
+    if constexpr (KV_MODE == 1) {
+        static const bool f16q_on = [] {
+            const char* e = std::getenv("STRATA_QSA_PF_F16Q");
+            return e != nullptr && e[0] == '1';
+        }();
+        if (f16q_on) {
+            const int bytes_f16 = (int) sizeof(Smem70F16Q);
+            if (!attr_f16q[dev]) {
+                if (cudaFuncSetAttribute(prompt_attn_v70_f16q_kernel<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes_f16) != cudaSuccess) {
+                    cudaGetLastError();
+                    return false;
+                }
+                (void) cudaFuncSetAttribute(prompt_attn_v70_f16q_kernel<false>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+                attr_f16q[dev] = true;
+            }
+            for (int64_t q0 = 0; q0 < n_q; q0 += 65535) {
+                const int64_t nb = n_q - q0 < 65535 ? n_q - q0 : 65535;
+                prompt_attn_v70_f16q_kernel<false><<<dim3((unsigned) nb, (unsigned) s.n_head_kv), THREADS, bytes_f16, st>>>(
+                    q + q0 * s.n_head * HD, pools, ids + q0 * cap, steps + q0 * kStepCount, (int) s.n_head_kv,
+                    (int) s.page_size, scale_log2, attn + q0 * s.n_head * HD, (int) cap);
+            }
+            const cudaError_t e = cudaGetLastError();
+            if (e != cudaSuccess) {
+                std::fprintf(stderr, "qsa_prompt_attn_batch (sm_70 f16q): %s\n", cudaGetErrorString(e));
+                std::exit(1);
+            }
+            return true;
+        }
+    }
+    const int bytes = (int) sizeof(Smem70<KV_MODE>);
     if (!attr[dev]) {
         if (cudaFuncSetAttribute(prompt_attn_v70_kernel<KV_MODE>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) !=
             cudaSuccess) {
@@ -1878,7 +2205,6 @@ bool launch70(const float* q, const QsaAttnPools& pools, const int32_t* ids, con
         }
         attr[dev] = true;
     }
-    const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
     for (int64_t q0 = 0; q0 < n_q; q0 += 65535) {
         const int64_t nb = n_q - q0 < 65535 ? n_q - q0 : 65535;
         prompt_attn_v70_kernel<KV_MODE><<<dim3((unsigned) nb, (unsigned) s.n_head_kv), THREADS, bytes, st>>>(
@@ -2422,6 +2748,36 @@ bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int3
         cudaDeviceGetAttribute(&sms[dev], cudaDevAttrMultiProcessorCount, dev);
         cc[dev] = 10 * major + minor;
     }
+#if defined(STRATA_EXPERIMENTAL_SM60)
+    if (cc[dev] == 70) {
+        if (n_q < 2 && cap <= 2048) return false;
+        static bool attr70[64] = {};
+        const int bytes70 = (int) sizeof(Smem70F16Q);
+        if (!attr70[dev]) {
+            if (cudaFuncSetAttribute(prompt_attn_v70_f16q_kernel<true>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes70) != cudaSuccess) {
+                cudaGetLastError();
+                return false;
+            }
+            (void) cudaFuncSetAttribute(prompt_attn_v70_f16q_kernel<true>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+            attr70[dev] = true;
+        }
+        const int64_t chunks_cap = (cap + CH - 1) / CH;
+        int64_t nsp = (3 * (int64_t) sms[dev] + n_q * s.n_head_kv - 1) / (n_q * s.n_head_kv);
+        nsp = std::max<int64_t>(1, std::min<int64_t>({nsp, 20, chunks_cap}));
+        if ((uint64_t) (n_q * nsp * s.n_head * (HD + 2)) > scratch_floats) return false;
+        const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
+        cudaStream_t st = (cudaStream_t) stream;
+        prompt_attn_v70_f16q_kernel<true><<<dim3((unsigned) n_q, (unsigned) s.n_head_kv, (unsigned) nsp), THREADS, bytes70, st>>>(
+            q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale_log2, scratch, (int) cap);
+        decode_attn_merge_kernel<<<dim3((unsigned) n_q, (unsigned) s.n_head), HD, 0, st>>>(scratch, (int) s.n_head, (int) nsp, attn);
+        const cudaError_t e = cudaGetLastError();
+        if (e != cudaSuccess) {
+            std::fprintf(stderr, "qsa_decode_attn_split (sm_70): %s\n", cudaGetErrorString(e));
+            std::exit(1);
+        }
+        return true;
+    }
+#endif
     if (cc[dev] < 80) return false;
     static bool attr[64] = {};
     const int bytes = (int) sizeof(Smem2);

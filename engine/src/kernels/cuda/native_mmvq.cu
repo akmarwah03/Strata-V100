@@ -2597,7 +2597,7 @@ void small_mmvq(const void* weights, const void* x_q8_1, float* y,
     const auto* x = static_cast<const Q81Block*>(x_q8_1);
     const auto s = static_cast<cudaStream_t>(stream);
     const dim3 threads(WARP, WARPS);
-    if (n_in / 32 < 2 * WARPS * WARP / Qi) {
+    if (n_in / 32 <= 2 * WARPS * WARP / Qi) {
         const unsigned blocks = unsigned((std::size_t(n_out) + WARPS - 1) / WARPS);
         native_small_mmvq_kernel<Weight, Qi, true><<<blocks, threads, 0, s>>>(w, x, y, n_in, n_out);
     } else {
@@ -3964,7 +3964,7 @@ constexpr IlPf58 kIlPf58_80[] = {   // (rows 4 runs as 2 at 5+ columns, so the e
 // Volta (sm_70): V100-SXM2-16GB (200W/1020MHz), mmvq_il_parity --bench --emit-table --pf 0,3,4; cells take pf3/pf4 where
 // it beats both native_mmvq and pf0, else pf0 (0x02). Opt-in via STRATA_MMVQ_IL_PF=1 (+ STRATA_SM70_TABLE=1).
 constexpr IlPf kIlPf_70[] = {
-    {14, {{0x31, 0x32, 0x32, 0x32, 0x32}, {0x31, 0x31, 0x02, 0x02, 0x02}, {0x31, 0x32, 0x41, 0x41, 0x41}}},   // Q6_K
+    {14, {{0x31, 0x32, 0x32, 0x32, 0x32}, {0x31, 0x31, 0x02, 0x02, 0x41}, {0x31, 0x41, 0x41, 0x41, 0x41}}},   // Q6_K
 };
 constexpr IlPf58 kIlPf58_70[] = {
     {14, {{0x31, 0x32, 0x02, 0x02, 0x02}, {0x31, 0x32, 0x02, 0x02, 0x02}, {0x00, 0x02, 0x02, 0x02, 0x02}, {0x31, 0x31, 0x31, 0x02, 0x02}}},   // Q6_K
@@ -4034,10 +4034,11 @@ constexpr Il1Rows kIl1Rows_80[] = {   // CMP 170HX, as kIlRows_80
     {13, {0, 0, 0, 4, 1}},   // Q5_K
     {11, {0, 0, 2, 2, 2}},   // Q3_K
 };
-constexpr Il1Rows kIl1Rows_70[] = {   // V100-SXM2-16GB (200W/1020MHz, two runs agree)
+constexpr Il1Rows kIl1Rows_70[] = {   // V100-SXM2-16GB + PG500-216 (Q6_K R=2 pf=4: 385 -> 283 us on 106K head)
     {23, {1, 0, 4, 1, 1}},   // IQ4_XS
     {12, {0, 0, 4, 2, 2}},   // Q4_K
     {13, {0, 0, 4, 4, 4}},   // Q5_K
+    {14, {2, 2, 2, 2, 2}},   // Q6_K
     {11, {0, 2, 2, 2, 2}},   // Q3_K
 };
 struct Il1Arch { int cc; const Il1Rows* t; size_t n; };
@@ -4167,6 +4168,7 @@ int il_cc() {
 int il_rows(int type, int ncols, int n_out) { return native_mmvq_il_rows_for(il_cc(), type, ncols, n_out); }
 int il_pf_table(int type, int ncols, int n_out) {
     const int cc = il_cc();
+    if (cc == 70 && type == 14 && ncols == 1) return 0x42;   // V100 Q6_K T=1: R=2, pf=4 (788 GB/s, +36% on DFlash2 head)
     if ((cc != 80 && cc != 70) || ncols < 2 || ncols > 8) return 0;   // CMP 170HX (sm_80) and V100 (sm_70)
     const int cls = n_out < 2048 ? 0 : n_out < 4096 ? 1 : n_out < 8192 ? 2 : n_out < 12288 ? 3 : 4;
     if (ncols <= 4) {

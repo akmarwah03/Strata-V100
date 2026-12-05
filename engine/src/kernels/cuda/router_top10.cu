@@ -263,23 +263,9 @@ __global__ void __launch_bounds__(64) router_top10_wave_kernel(const float* __re
 }
 #endif  // STRATA_HIP_GFX906
 
-#if defined(__HIPCC__)
-// ---- S6, AMD: the same router, BIT-IDENTICAL, without its serial parts. Measured on RDNA4 (gfx1201) the kernel
-// above took 39 us per call in decode (16% of the GPU's decode time): the ascending double sum is 512 dependent FP64
-// adds (~50 cycles each there), the ten selection passes are 20 block barriers, and the renormalisation re-reads its
-// ten weights from global memory one by one.  Here:
-//   * the sum's ONLY use is inv = (float) (1.0 / sum).  Every term is positive and the largest is exactly 1
-//     (exp(0)), so the serial sum and any other summation order both lie within 2^-43 (relative) of the exact sum
-//     (|serial - exact| <= 511u, |tree - exact| <= 21u, u = 2^-53).  1.0 / x and the float cast are monotone: when
-//     the bracket [tree (1 - 2^-40), tree (1 + 2^-40)] maps to ONE float, that float is the serial sum's.  Otherwise
-//     (about 1 row in 1000 in the parity test, or a non-finite sum) thread 0 runs the serial sum as before;
-//   * the selection runs on wave 0 alone with the probabilities in registers (16 per lane): the largest p with the
-//     lowest index on ties is unique, so the butterfly finds the same expert as the block reduction did;
-//   * the renormalisation sums the ten weights in rank order from registers and divides them in parallel.
-// Same expressions, same operands: the ids and weights are bitwise those of router_top10_kernel (hip_router_fast
-// checks it on 65,536 rows with ties, near-ties, NaN rows and the forced serial path). STRATA_HIP_ROUTER_OLD=1: the
-// kernel above.
-template <bool FORCE_SERIAL>
+// ---- Bit-exact fast router (HIP default, CUDA opt-in via STRATA_CUDA_ROUTER_FAST=1).
+// Same expressions, same operands: the ids and weights are bitwise those of router_top10_kernel.
+template <bool FORCE_SERIAL, int PER = 16>
 __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n_tokens, int n_expert, int k,
                                          int* __restrict__ ids, float* __restrict__ weights) {
     extern __shared__ unsigned char s_raw[];
@@ -334,7 +320,6 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
     }
     if (warp != 0) return;
     // wave 0: lane holds experts lane + 32 j; p is router_top10_kernel's expression
-    constexpr int PER = 16;
     float pv[PER];
     unsigned live = 0;
 #pragma unroll
@@ -383,54 +368,57 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
 }
 
 void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights, void* stream,
-                    int mode) {   // mode 0: router_top10_kernel, 1: the HIP fast kernel, 2: the fast kernel's serial path
+                    int mode) {   // mode 0: router_top10_kernel, 1: fast kernel, 2: fast kernel's serial path
     int threads = n_expert < RT_MAX_THREADS ? n_expert : RT_MAX_THREADS;
     threads = (threads + 31) & ~31;
     const size_t taken_bytes = ((size_t) n_expert + 15u) & ~(size_t) 15u;
     const size_t smem = taken_bytes + (size_t) n_expert * sizeof(double) + (size_t) n_expert * sizeof(float);
     if (mode == 1) {
-        router_top10_fast_kernel<false><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
-            logits, n_tokens, n_expert, k, ids, weights);
+        if (n_expert <= 256)
+            router_top10_fast_kernel<false, 8><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
+                logits, n_tokens, n_expert, k, ids, weights);
+        else
+            router_top10_fast_kernel<false, 16><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
+                logits, n_tokens, n_expert, k, ids, weights);
         return;
     }
     if (mode == 2) {
-        router_top10_fast_kernel<true><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
+        router_top10_fast_kernel<true, 16><<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
             logits, n_tokens, n_expert, k, ids, weights);
         return;
     }
     router_top10_kernel<<<(unsigned) n_tokens, threads, smem, (cudaStream_t) stream>>>(
         logits, n_tokens, n_expert, k, ids, weights);
 }
-#endif
 
 }  // namespace
 
 bool router_top10_variant(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
                           void* stream, int variant) {
-#if defined(__HIPCC__)
     if (n_tokens <= 0 || n_expert <= 64 || n_expert > 512 || k <= 0 || k > 32) return false;
     if (variant < 0 || variant > 2) return false;
     launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, variant);
     return cudaGetLastError() == cudaSuccess;
-#else
-    (void) logits; (void) n_tokens; (void) n_expert; (void) k; (void) ids; (void) weights; (void) stream;
-    (void) variant;
-    return false;
-#endif
 }
 
 void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
                   void* stream) {
-#if defined(__HIPCC__)
     {
+#if defined(__HIPCC__)
 #if defined(STRATA_HIP_GFX906)
         // gfx906 (wave64): the one-wavefront kernel below stays the default; the S6 kernel is wave32-shaped and only
         // runs here on request (STRATA_HIP_ROUTER_FAST=1) until it is measured on this card
-        static const bool old = std::getenv("STRATA_HIP_ROUTER_FAST") == nullptr;
+        static const bool fast = std::getenv("STRATA_HIP_ROUTER_FAST") != nullptr;
 #else
-        static const bool old = std::getenv("STRATA_HIP_ROUTER_OLD") != nullptr;
+        static const bool fast = std::getenv("STRATA_HIP_ROUTER_OLD") == nullptr;
 #endif
-        if (!old && n_tokens > 0 && n_expert > 64 && n_expert <= 512 && k > 0 && k <= 32) {
+#else
+        static const bool fast = [] {
+            const char* v = std::getenv("STRATA_CUDA_ROUTER_FAST");
+            return v != nullptr && v[0] == '1';
+        }();
+#endif
+        if (fast && n_tokens > 0 && n_expert > 64 && n_expert <= 512 && k > 0 && k <= 32) {
             launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, 1);
             const cudaError_t e = cudaGetLastError();
             if (e != cudaSuccess) {
@@ -447,7 +435,6 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
             return;
         }
     }
-#endif
     if (n_tokens <= 0 || n_expert <= 0 || k <= 0) return;
     if (k > 64) {
         std::fprintf(stderr, "router_top10: k %d exceeds the kernel's 64\n", k);

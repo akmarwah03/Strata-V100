@@ -2079,8 +2079,10 @@ const MmqPlan& mmq_plan() {
             const int gt = lay.native ? lay.fmt[(size_t) l].gu_type : 42, dt = lay.native ? lay.fmt[(size_t) l].d_type : 42;
             // #420: a tile on every GPU for these shapes (gate+up: 1280 rows, down: N rows), else the FP16 path
             if (!mmq::fits(gt, kFF2) || !mmq::fits(dt, N)) {
-                // pf_wmma: a format dq_dispatch takes (IQ1_M, an IQ4_NL down) rides the MMQ grouping, computed by the WMMA tiles only
-                if (pf_wmma() && lay.native && (dt == 42 || dt == 20) && strata::kernels::iq_row_bytes(gt, N) > 0) {
+                // pf_wmma: a format dq_dispatch takes (IQ1_M, IQ4_NL down, or K-quants when kFF % 256 == 0) rides the MMQ grouping, computed by the WMMA tiles only
+                if (pf_wmma() && lay.native &&
+                    (dt == 42 || dt == 20 || ((dt == 12 || dt == 13 || dt == 14) && kFF % 256 == 0)) &&
+                    strata::kernels::iq_row_bytes(gt, N) > 0) {
                     p.layer[(size_t) l] = 1;
                     p.wmma_only[(size_t) l] = 1;
                     p.any = true;
@@ -4632,8 +4634,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         // were read ahead during the previous chunk; the first chunk's are read beside layer 0 - they are needed from
         // layer 1 on, and gathering them here first left the GPU idle for the whole read (~0.4 s of a 32K prompt)
         if (ple_on && !ple_next.valid())
-            ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c0, b = ple_buf] {
-                strata::aux_cpus::pin_current_thread();
+            ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c0, b = ple_buf, T] {
+                if (T > 3072) strata::aux_cpus::unpin_to_allowed();
+                else strata::aux_cpus::pin_current_thread();
                 return ple_gather(c0, b, ple_next_err);
             });
         bool ple_pending = ple_on;
@@ -4679,8 +4682,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     err = std::string("prefill: the PLE rows' upload failed: ") + cudaGetErrorString(cudaGetLastError());
                     return false;
                 }
-                ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c1 = c0 + C, b = ple_buf ^ 1] {
-                    strata::aux_cpus::pin_current_thread();
+                ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c1 = c0 + C, b = ple_buf ^ 1, C, n] {
+                    if (std::min(C, n - c1) > 3072) strata::aux_cpus::unpin_to_allowed();
+                    else strata::aux_cpus::pin_current_thread();
                     return ple_gather(c1, b, ple_next_err);
                 });
             }
@@ -6600,10 +6604,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 return true;
                             });
                         }
-                        // pf_wmma: this layer's groups on the FP16 tensor-core tiles (single GPU or P2P peer with compact buffers, native pack, Q2_0 / IQ4_NL down)
+                        // pf_wmma: this layer's groups on the FP16 tensor-core tiles (single GPU or P2P peer with compact buffers, native pack, Q2_0 / IQ4_NL or K-quant down when kFF % 256 == 0)
                         const bool wmma_l = use_mmq && pf_wmma() && !fused_l &&
                                             (on_peer.empty() || (m.pp && m.pp->p2p && m.pp->compact && !had_gu && !had_d)) &&
-                                            lay.native && (mmq_dt == 42 || mmq_dt == 20) && !lay.fmt[(size_t) l].tail_off &&
+                                            lay.native &&
+                                            (mmq_dt == 42 || mmq_dt == 20 || ((mmq_dt == 12 || mmq_dt == 13 || mmq_dt == 14) && kFF % 256 == 0)) &&
+                                            !lay.fmt[(size_t) l].tail_off &&
                                             strata::kernels::iq_row_bytes(mmq_gt, N) > 0;
                         if (use_mmq && mmq_plan().wmma_only[(size_t) l] && !wmma_l) {
                             err = "prefill: an IQ1_M layer in the MMQ grouping needs the WMMA tiles, which this chunk cannot take";
@@ -7564,13 +7570,21 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         gg = mmq::GatherGroup{};
                                     }
                                 } else {
+                                // Zero-copy WMMA2: read 100%-resident blobs directly via pointer table (skips copy16_group_kernel!)
+                                // Only when no mid-group flush happened (gg.first == 0) and no ring staging slots are in the group.
                                 if (gg_now) {
                                     gg.blob[q] = blob_dev;
                                     gg.n = (int) q + 1;
                                     if (slot >= 0) { gg_ents[gg_nslots] = cur_entry; gg_slots[gg_nslots++] = slot; }
                                     if (!last_of_group) return true;
-                                    flush(MMQ_TAIL);
-                                    gg = mmq::GatherGroup{};
+                                    const bool wmma_direct =
+                                        wmma_l && lay.native && !lay.fmt[(size_t) l].tail_off &&
+                                        lay.fmt[(size_t) l].up_off == (size_t) kFF * lay.fmt[(size_t) l].gu_row &&
+                                        MMQ_GROUP <= 16 && m.group_cap == 0 && gg.first == 0 && gg_nslots == 0;
+                                    if (!wmma_direct) {
+                                        flush(MMQ_TAIL);
+                                        gg = mmq::GatherGroup{};
+                                    }
                                 } else if (lay.native) {
                                     const auto& f = lay.fmt[(size_t) l];
 #if STRATA_EXPERT_NIBBLE_BUILT
@@ -7654,16 +7668,57 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 pt.mark(kPfGemmGU, cs);
                                 if (wmma_l) {   // pf_wmma: gate/up, SwiGLU to FP16, down - the group in 2 tile launches
                                     const int32_t* dnb = m.bounds_dev + n + 1 + g * (MMQ_GROUP + 1);
-                                    const bool ok1 = strata::kernels::gemm_iq_f16_grouped(
-                                        mmq_gt, m.grp_gu, mmq_gub, kFF2, (int) N, m.Xs, (int) N, m.bounds_dev + j0, ngx,
-                                        (int) maxr, m.GU, kFF2, m.cs);
-                                    swiglu_split_f16(m.GU + r0 * kFF2, m.Hh + r0 * kFF, nr, kFF, !lay.native, m.cs);
-                                    if (had_d)   // APR: folded down weights take H (s * h), rotated in fp16 storage as the FP16 path does
-                                        strata::kernels::hadamard_rows_f16(m.Hh + r0 * kFF, nr, kFF, had_block, had_sh, m.cs);
-                                    pt.mark(kPfGemmD, cs);
-                                    const bool ok2 = strata::kernels::gemm_iq_f16_grouped(
-                                        mmq_dt, m.grp_d, mmq_db, (int) N, kFF, m.Hh + r0 * kFF, kFF, dnb, ngx, (int) maxr,
-                                        m.Dm + r0 * N, (int) N, m.cs);
+                                    bool ok1 = false, ok2 = false;
+                                    if (gg.n > 0) {
+                                        // Zero-copy direct pointer path (wmma_direct): blobs stayed in gg.blob[0..ngx-1]
+                                        if (gg_nslots > 0) {
+                                            pt.mark(kPfWaitCopy, cs);
+                                            wait_copied(gg_ents[gg_nslots - 1], (size_t) gg_slots[gg_nslots - 1]);
+                                            pt.mark(kPfGemmGU, cs);
+                                        }
+                                        const auto& f = lay.fmt[(size_t) l];
+                                        strata::kernels::WmmaPtrTable gu_ptrs{}, d_ptrs{};
+                                        for (int i = 0; i < ngx; ++i) {
+                                            gu_ptrs.p[i] = gg.blob[i];
+                                            d_ptrs.p[i] = gg.blob[i] + f.down_off;
+                                        }
+                                        ok1 = strata::kernels::gemm_iq_f16_grouped_ptrs(
+                                            mmq_gt, gu_ptrs, kFF2, (int) N, m.Xs, (int) N, m.bounds_dev + j0, ngx,
+                                            (int) maxr, m.GU, kFF2, m.cs);
+                                        if (ok1) {
+                                            swiglu_split_f16(m.GU + r0 * kFF2, m.Hh + r0 * kFF, nr, kFF, !lay.native, m.cs);
+                                            if (had_d)
+                                                strata::kernels::hadamard_rows_f16(m.Hh + r0 * kFF, nr, kFF, had_block, had_sh, m.cs);
+                                            pt.mark(kPfGemmD, cs);
+                                            ok2 = strata::kernels::gemm_iq_f16_grouped_ptrs(
+                                                mmq_dt, d_ptrs, (int) N, kFF, m.Hh + r0 * kFF, kFF, dnb, ngx, (int) maxr,
+                                                m.Dm + r0 * N, (int) N, m.cs);
+                                            if (gg_nslots > 0) {
+                                                const int rel = gg_slots[gg_nslots - 1];
+                                                cudaEventRecord(m.used[rel], m.cs);
+                                                for (int i = 0; i < gg_nslots; ++i) m.used_of[gg_slots[i]] = rel;
+                                                gg_nslots = 0;
+                                            }
+                                            gg = mmq::GatherGroup{};
+                                        } else {
+                                            // Fallback: copy into m.grp_gu / m.grp_d and run standard gemm_iq_f16_grouped
+                                            flush(MMQ_TAIL);
+                                            gg = mmq::GatherGroup{};
+                                        }
+                                    }
+                                    if (!ok1) {
+                                        pt.mark(kPfGemmGU, cs);
+                                        ok1 = strata::kernels::gemm_iq_f16_grouped(
+                                            mmq_gt, m.grp_gu, mmq_gub, kFF2, (int) N, m.Xs, (int) N, m.bounds_dev + j0, ngx,
+                                            (int) maxr, m.GU, kFF2, m.cs);
+                                        swiglu_split_f16(m.GU + r0 * kFF2, m.Hh + r0 * kFF, nr, kFF, !lay.native, m.cs);
+                                        if (had_d)   // APR: folded down weights take H (s * h), rotated in fp16 storage as the FP16 path does
+                                            strata::kernels::hadamard_rows_f16(m.Hh + r0 * kFF, nr, kFF, had_block, had_sh, m.cs);
+                                        pt.mark(kPfGemmD, cs);
+                                        ok2 = strata::kernels::gemm_iq_f16_grouped(
+                                            mmq_dt, m.grp_d, mmq_db, (int) N, kFF, m.Hh + r0 * kFF, kFF, dnb, ngx, (int) maxr,
+                                            m.Dm + r0 * N, (int) N, m.cs);
+                                    }
                                     if (!ok1 || !ok2) { err = "prefill: the WMMA expert tiles could not launch"; return false; }
                                     return true;
                                 }

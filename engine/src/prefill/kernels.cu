@@ -181,6 +181,46 @@ __global__ void gr_mix_r_kernel(const float* __restrict__ R, const float* __rest
     }
     if (mixed_h) mixed_h[i] = hf(s);
 }
+__global__ void gr_mix_r_vec4_kernel(const float* __restrict__ R, const float* __restrict__ rs, const float* __restrict__ w,
+                                     const float* __restrict__ g, float* __restrict__ mixed, uint16_t* __restrict__ mixed16,
+                                     int64_t T, uint16_t* __restrict__ mixed_h, uint16_t* __restrict__ mixed16_lo) {
+    constexpr int N4 = N / 4;
+    const int64_t i4 = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i4 >= T * N4) return;
+    const int64_t t = i4 / N4, d = (i4 % N4) * 4;
+    const float4 rsv = *reinterpret_cast<const float4*>(rs + t * HC);
+    const float rsc[4] = {rsv.x, rsv.y, rsv.z, rsv.w};
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+#pragma unroll
+    for (int c = 0; c < HC; ++c) {
+        const int64_t j = t * D + c * N + d;
+        const float4 rv = *reinterpret_cast<const float4*>(R + j);
+        const float4 wv = *reinterpret_cast<const float4*>(w + c * N + d);
+        const float4 gv = *reinterpret_cast<const float4*>(g + j);
+        const float scale = rsc[c];
+        s0 = fmaf(rv.x * scale * wv.x, sigm(gv.x), s0);
+        s1 = fmaf(rv.y * scale * wv.y, sigm(gv.y), s1);
+        s2 = fmaf(rv.z * scale * wv.z, sigm(gv.z), s2);
+        s3 = fmaf(rv.w * scale * wv.w, sigm(gv.w), s3);
+    }
+    s0 /= (float) HC; s1 /= (float) HC; s2 /= (float) HC; s3 /= (float) HC;
+    *reinterpret_cast<float4*>(mixed + i4 * 4) = make_float4(s0, s1, s2, s3);
+    if (mixed16) {
+        const uint16_t h0 = act16(s0), h1 = act16(s1), h2 = act16(s2), h3 = act16(s3);
+        *reinterpret_cast<uint2*>(mixed16 + i4 * 4) = make_uint2((uint32_t) h0 | ((uint32_t) h1 << 16),
+                                                                 (uint32_t) h2 | ((uint32_t) h3 << 16));
+        if (mixed16_lo) {
+            const uint16_t l0 = bf_lo(s0, h0), l1 = bf_lo(s1, h1), l2 = bf_lo(s2, h2), l3 = bf_lo(s3, h3);
+            *reinterpret_cast<uint2*>(mixed16_lo + i4 * 4) = make_uint2((uint32_t) l0 | ((uint32_t) l1 << 16),
+                                                                        (uint32_t) l2 | ((uint32_t) l3 << 16));
+        }
+    }
+    if (mixed_h) {
+        const uint16_t f0 = hf(s0), f1 = hf(s1), f2 = hf(s2), f3 = hf(s3);
+        *reinterpret_cast<uint2*>(mixed_h + i4 * 4) = make_uint2((uint32_t) f0 | ((uint32_t) f1 << 16),
+                                                                 (uint32_t) f2 | ((uint32_t) f3 << 16));
+    }
+}
 // F-2: gr_write_kernel for one row (t, c), then gr_norm_rs_kernel's reduction over it with the next half's norm
 // weights - the same thread-to-element mapping (256 threads, stride 256) and block_sum, so rs and the BF16 image are
 // the same bits, and R is not read back
@@ -1271,6 +1311,7 @@ __global__ void __launch_bounds__(128 * VPK) gdn_chunk_scan_kernel(float* __rest
 // the same scan on the tensor cores (STRATA_GDN_TC=1, gdn_rec_tc below); src/prefill/gdn_rec_parity.cu includes the
 // same text
 #include "gdn_tc.cuh"
+#include "gdn_tc_v70.cuh"
 
 // The scratch, one a device: allocated on first use at its largest (GSB / GCH chunks of T, P and gamma: 25.6 MB) and
 // kept (a device runs its prompt on one stream).  A stream-ordered allocation and free per call, even from a pool that
@@ -2982,6 +3023,17 @@ void gr_norm_rs(const float* R, const float* w_norm, float eps, float* rs, uint1
 }
 void gr_mix_r(const float* R, const float* rs, const float* w_norm, const float* gated, float* mixed, uint16_t* mixed16,
               int64_t T, void* stream, uint16_t* mixed_h, uint16_t* mixed16_lo) {
+    if constexpr ((N & 3) == 0 && HC == 4) {
+        if ((((uintptr_t) R | (uintptr_t) rs | (uintptr_t) w_norm | (uintptr_t) gated | (uintptr_t) mixed) & 15u) == 0 &&
+            (mixed16 == nullptr || ((uintptr_t) mixed16 & 7u) == 0) &&
+            (mixed16_lo == nullptr || ((uintptr_t) mixed16_lo & 7u) == 0) &&
+            (mixed_h == nullptr || ((uintptr_t) mixed_h & 7u) == 0)) {
+            gr_mix_r_vec4_kernel<<<blocks_for(T * (N / 4)), 256, 0, (cudaStream_t) stream>>>(
+                R, rs, w_norm, gated, mixed, mixed16, T, mixed_h, mixed16_lo);
+            check("gr_mix_r");
+            return;
+        }
+    }
     gr_mix_r_kernel<<<blocks_for(T * N), 256, 0, (cudaStream_t) stream>>>(R, rs, w_norm, gated, mixed, mixed16, T,
                                                                           mixed_h, mixed16_lo);
     check("gr_mix_r");
@@ -3165,7 +3217,12 @@ static void gdn_recurrence_impl(int variant, float* state, const float* h, const
     const char* warp_v = std::getenv("STRATA_GDN_REC_WARP");
     const int warp_env = warp_v && *warp_v ? std::atoi(warp_v) : 0;
     const bool warp_rec = !serial && !chunked && T > 0 && volta && warp_env != 0;
-    if (chunked && T >= 64) {
+    static const bool tc_v70 = [] { const char* v = std::getenv("STRATA_GDN_TC_V70"); return v != nullptr && std::atoi(v) != 0; }();
+    if (!serial && tc_v70 && volta && T >= kGdnTcMin &&
+        gdn_rec_tc_v70(state, h, gate, beta, y, T, (cudaStream_t) stream) == cudaSuccess) {
+        if (with_out)
+            gdn_out_norm_kernel<<<dim3((unsigned) T, HV), S, 0, (cudaStream_t) stream>>>(z, gamma, eps, y, y16, ld16);
+    } else if (chunked && T >= 64) {
         // the chunked prefix + the recurrence over the tail (< 64 tokens), then the out norm over all of T
         const int64_t T64 = T - T % 64;
         gdn_chunk_recurrence(state, h, gate, beta, y, T64, stream);

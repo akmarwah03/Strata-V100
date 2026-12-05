@@ -1965,6 +1965,55 @@ __device__ __forceinline__ void row_dot2_80_sub16(const uint8_t* ra, const uint8
     }
 }
 
+// Same 16-lane dual-row gate+up hoisted dot for 64-item rows (q4_lite: n_embd=2048, Q4_K / Q5_K -> 8*8 = 64 items).
+// Every lane handles 4 items (t, t+32, t+16, t+48), matching 32-lane warp_sum addition order bit-for-bit.
+template<int TY, int NC, bool EXACT_N = false, bool STAGE_GRID = false>
+__device__ __forceinline__ void row_dot2_64_sub16(const uint8_t* ra, const uint8_t* rb, const block_q8_1* x, const int (&off)[NC],
+                                                  int n, int t, float (&sa)[NC], float (&sb)[NC],
+                                                  const uint32_t* __restrict__ s_grid = nullptr) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+#pragma unroll
+    for (int c = 0; c < NC; ++c) { sa[c] = 0.0f; sb[c] = 0.0f; }
+    for (int k = t; k < 64; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W wa = S::template load<STAGE_GRID>(ra, kbx, iqs, s_grid);
+        const typename S::W wb = S::template load<STAGE_GRID>(rb, kbx, iqs, s_grid);
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT_N || c < n) {
+                sa[c] += S::apply(wa, x + off[c] + kbx * (F::qk / 32), iqs);
+                sb[c] += S::apply(wb, x + off[c] + kbx * (F::qk / 32), iqs);
+            }
+    }
+    float a16[NC], b16[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) { a16[c] = 0.0f; b16[c] = 0.0f; }
+    for (int k = t + 16; k < 64; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W wa = S::template load<STAGE_GRID>(ra, kbx, iqs, s_grid);
+        const typename S::W wb = S::template load<STAGE_GRID>(rb, kbx, iqs, s_grid);
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT_N || c < n) {
+                a16[c] += S::apply(wa, x + off[c] + kbx * (F::qk / 32), iqs);
+                b16[c] += S::apply(wb, x + off[c] + kbx * (F::qk / 32), iqs);
+            }
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        if (EXACT_N || c < n) {
+            sa[c] = __fadd_rn(sa[c], a16[c]);
+            sb[c] = __fadd_rn(sb[c], b16[c]);
+#pragma unroll
+            for (int o = 8; o > 0; o >>= 1) {
+                sa[c] += __shfl_xor_sync(0xffffffffu, sa[c], o);
+                sb[c] += __shfl_xor_sync(0xffffffffu, sb[c], o);
+            }
+        }
+    }
+}
+
 // The sign-mask tables that follow the codebook words in a staged IQ3_XXS / IQ3_S table (see stage_iq_grid): the byte
 // masks of every 7-bit sign field (IQ3_XXS, 2 x 128 words at +256) and of a sign byte's bits 0-3 and 4-7 (IQ3_S, 2 x 256
 // words at +512).  Split<18>::load<true> and Split<21>::load<true> read them, so every kernel that stages these two
@@ -6647,11 +6696,12 @@ __global__ void __launch_bounds__(256) native_gu_fused_kernel(const unsigned lon
             for (int i = tid; i < xb * 9; i += 256) sx_raw[j * xb * 9 + i] = src[i];
         }
         __syncthreads();
-        if (kSplit<TG> && (nb * F::ipb == 80)) {
-            // 16-lane sub-warp dual-row (gate+up pair): 16 pairs/pass x 2 passes = 64 rows, 100% active lanes (0 idle
-            // lanes on k=64..79), halves shared activation reads, bitwise identical addition tree to warp_sum!
+        if (kSplit<TG> && (nb * F::ipb == 80 || nb * F::ipb == 64)) {
+            // 16-lane sub-warp dual-row (gate+up pair): 16 pairs/pass x 2 passes = 64 rows, 100% active lanes,
+            // halves shared activation reads, bitwise identical addition tree to warp_sum!
             const int sub = tid >> 4;
             const int t16 = tid & 15;
+            const bool is80 = (nb * F::ipb == 80);
             for (int p = 0; p < 2; ++p) {
                 const int i0 = p * 16 + sub;
                 const int i1 = 32 + i0;
@@ -6664,8 +6714,12 @@ __global__ void __launch_bounds__(256) native_gu_fused_kernel(const unsigned lon
 #pragma unroll
                         for (int j = 0; j < NTC; ++j) off[j] = j * xb;
                         float s0[NTC], s1[NTC];
-                        row_dot2_80_sub16<TG, NTC, true, kStageSplit>(w0, w1, sx, off, NTC, t16, s0, s1,
-                                                                      (const uint32_t*) sgrid);
+                        if (is80)
+                            row_dot2_80_sub16<TG, NTC, true, kStageSplit>(w0, w1, sx, off, NTC, t16, s0, s1,
+                                                                          (const uint32_t*) sgrid);
+                        else
+                            row_dot2_64_sub16<TG, NTC, true, kStageSplit>(w0, w1, sx, off, NTC, t16, s0, s1,
+                                                                          (const uint32_t*) sgrid);
                         if (t16 == 0) {
 #pragma unroll
                             for (int j = 0; j < NTC; ++j) { res[j][i0] = s0[j]; res[j][i1] = s1[j]; }
@@ -7753,9 +7807,17 @@ __global__ void __launch_bounds__(WG_THREADS) gemm_iq_f16_grouped_kernel(int ty,
 // (32 sorted rows), 2 x 2 wmma 16x16x16 fragments each, FP32 sums.
 constexpr int W2_RB = 128, W2_CB = 64, W2_KT = 64, W2_NT = 256, W2_LD = W2_KT + 8;
 template <int TY> struct w2_traits;
-template <> struct w2_traits<22> { static constexpr int raw_k = 256, raw_b = 82, segw = 21, segw_s = 21, ntab = 1024 + 16; };
-template <> struct w2_traits<20> { static constexpr int raw_k = 128, raw_b = 72, segw = 18, segw_s = 19, ntab = 128; };
+template <> struct w2_traits<22> { static constexpr int raw_k = 256, raw_b = 82,  segw = 21, segw_s = 21, ntab = 1024 + 16; };
+template <> struct w2_traits<21> { static constexpr int raw_k = 256, raw_b = 110, segw = 28, segw_s = 29, ntab = 256 + 16; };
+template <> struct w2_traits<18> { static constexpr int raw_k = 256, raw_b = 98,  segw = 25, segw_s = 25, ntab = 128 + 16 + 16; };
+template <> struct w2_traits<20> { static constexpr int raw_k = 128, raw_b = 72,  segw = 18, segw_s = 19, ntab = 128; };
+template <> struct w2_traits<23> { static constexpr int raw_k = 256, raw_b = 136, segw = 34, segw_s = 35, ntab = 128; };
+template <> struct w2_traits<42> { static constexpr int raw_k = 128, raw_b = 36,  segw = 9,  segw_s = 9,  ntab = 1; };
+template <> struct w2_traits<12> { static constexpr int raw_k = 256, raw_b = 144, segw = 36, segw_s = 37, ntab = 128; };
+template <> struct w2_traits<13> { static constexpr int raw_k = 256, raw_b = 176, segw = 44, segw_s = 45, ntab = 128; };
+template <> struct w2_traits<14> { static constexpr int raw_k = 256, raw_b = 210, segw = 53, segw_s = 53, ntab = 128; };
 template <int TY> __host__ __device__ constexpr int w2_nl() { return (W2_RB * w2_traits<TY>::segw + W2_NT - 1) / W2_NT; }
+template <int TY> __host__ __device__ constexpr int w2_nl_reg() { return w2_nl<TY>(); }
 
 __device__ __forceinline__ uint32_t w2_ld_b2(const uint8_t* p) {   // 4 bytes at a 2-byte aligned address
     const uint16_t* q = reinterpret_cast<const uint16_t*>(p);
@@ -7766,23 +7828,33 @@ __device__ __forceinline__ uint32_t w2_u32(half2 h) { uint32_t v; memcpy(&v, &h,
 
 // the raw stage rs of the block's 128 rows: segw words per row from the 4-byte aligned start at or below rs * raw_b
 template <int TY>
-__device__ __forceinline__ void w2_raw_ld(uint32_t (&R)[w2_nl<TY>()], const uint8_t* __restrict__ xb, size_t row_bytes, int rs, int tid) {
+__device__ __forceinline__ void w2_raw_ld(uint32_t (&R)[w2_nl_reg<TY>()], const uint8_t* __restrict__ xb, size_t row_bytes, int rs, int tid) {
     using tr = w2_traits<TY>;
     const int off = (rs * tr::raw_b) & ~3;
 #pragma unroll
-    for (int i = 0; i < w2_nl<TY>(); ++i) {
+    for (int i = 0; i < w2_nl_reg<TY>(); ++i) {
         const int w = tid + i * W2_NT;
         if ((W2_RB * tr::segw) % W2_NT == 0 || w < W2_RB * tr::segw)
             R[i] = *reinterpret_cast<const uint32_t*>(xb + (size_t) (w / tr::segw) * row_bytes + off + 4 * (w % tr::segw));
     }
 }
 template <int TY>
-__device__ __forceinline__ void w2_raw_st(const uint32_t (&R)[w2_nl<TY>()], uint32_t* __restrict__ raw, int tid) {
+__device__ __forceinline__ void w2_raw_st(const uint32_t (&R)[w2_nl_reg<TY>()], uint32_t* __restrict__ raw, const uint8_t* __restrict__ xb, size_t row_bytes, int rs, int tid) {
     using tr = w2_traits<TY>;
 #pragma unroll
-    for (int i = 0; i < w2_nl<TY>(); ++i) {
+    for (int i = 0; i < w2_nl_reg<TY>(); ++i) {
         const int w = tid + i * W2_NT;
         if ((W2_RB * tr::segw) % W2_NT == 0 || w < W2_RB * tr::segw) raw[(w / tr::segw) * tr::segw_s + w % tr::segw] = R[i];
+    }
+    if constexpr (w2_nl_reg<TY>() < w2_nl<TY>()) {
+        const int off = (rs * tr::raw_b) & ~3;
+#pragma unroll
+        for (int i = w2_nl_reg<TY>(); i < w2_nl<TY>(); ++i) {
+            const int w = tid + i * W2_NT;
+            if ((W2_RB * tr::segw) % W2_NT == 0 || w < W2_RB * tr::segw)
+                raw[(w / tr::segw) * tr::segw_s + w % tr::segw] =
+                    *reinterpret_cast<const uint32_t*>(xb + (size_t) (w / tr::segw) * row_bytes + off + 4 * (w % tr::segw));
+        }
     }
 }
 
@@ -7811,6 +7883,57 @@ __device__ __forceinline__ void w2_dq_iq2_s(const uint8_t* rr, int sb, __half* o
         *reinterpret_cast<uint4*>(o + 8 * il) = out;
     }
 }
+// sub-block `sb` (0..7) of the IQ3_S super-block at rr -> 32 halves at o, natural order, bit for bit dq_iq3_s's values
+__device__ __forceinline__ void w2_dq_iq3_s(const uint8_t* rr, int sb, __half* o, const uint2* __restrict__ tab) {
+    const uint32_t* grid = reinterpret_cast<const uint32_t*>(tab);
+    const uint2* sgn = tab + 256;
+    const uint32_t qs0 = w2_ld_b2(rr + 2 + 8 * sb);
+    const uint32_t qs1 = w2_ld_b2(rr + 2 + 8 * sb + 4);
+    const uint32_t qh = rr[66 + sb];
+    const uint32_t sg = w2_ld_b2(rr + 74 + 4 * sb);
+    const uint32_t sc = (rr[106 + (sb >> 1)] >> (4 * (sb & 1))) & 0xfu;
+    const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(rr)));
+    const float dl = d * (float) (1u + 2u * sc);
+#pragma unroll
+    for (int il = 0; il < 4; ++il) {
+        const uint32_t qpair = (il < 2) ? (qs0 >> (16 * il)) : (qs1 >> (16 * (il - 2)));
+        const uint32_t i0 = (qpair & 0xffu) | ((qh << (8 - 2 * il)) & 256u);
+        const uint32_t i1 = ((qpair >> 8) & 0xffu) | ((qh << (7 - 2 * il)) & 256u);
+        const uint32_t g0 = grid[i0], g1 = grid[i1];
+        const uint32_t sbits = (sg >> (8 * il)) & 0xffu;
+        const uint2 s0 = sgn[sbits & 15], s1 = sgn[sbits >> 4];
+        uint4 out;
+        out.x = w2_u32(__floats2half2_rn(dl * w2_b2f(g0, 0), dl * w2_b2f(g0, 1))) ^ s0.x;
+        out.y = w2_u32(__floats2half2_rn(dl * w2_b2f(g0, 2), dl * w2_b2f(g0, 3))) ^ s0.y;
+        out.z = w2_u32(__floats2half2_rn(dl * w2_b2f(g1, 0), dl * w2_b2f(g1, 1))) ^ s1.x;
+        out.w = w2_u32(__floats2half2_rn(dl * w2_b2f(g1, 2), dl * w2_b2f(g1, 3))) ^ s1.y;
+        *reinterpret_cast<uint4*>(o + 8 * il) = out;
+    }
+}
+// sub-block `sb` (0..7) of the IQ3_XXS super-block at rr -> 32 halves at o, natural order, bit for bit dq_iq3_xxs's values
+__device__ __forceinline__ void w2_dq_iq3_xxs(const uint8_t* rr, int sb, __half* o, const uint2* __restrict__ tab) {
+    const uint32_t* grid = reinterpret_cast<const uint32_t*>(tab);
+    const uint2* sgn = tab + 128;
+    const uint8_t* ksigns = reinterpret_cast<const uint8_t*>(tab + 144);
+    const uint32_t qs0 = w2_ld_b2(rr + 2 + 8 * sb);
+    const uint32_t qs1 = w2_ld_b2(rr + 2 + 8 * sb + 4);
+    const uint32_t aux32 = w2_ld_b2(rr + 66 + 4 * sb);
+    const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(rr)));
+    const float dl = d * (0.5f + (float) (aux32 >> 28)) * 0.5f;
+#pragma unroll
+    for (int il = 0; il < 4; ++il) {
+        const uint32_t qpair = (il < 2) ? (qs0 >> (16 * il)) : (qs1 >> (16 * (il - 2)));
+        const uint32_t g0 = grid[qpair & 0xffu], g1 = grid[(qpair >> 8) & 0xffu];
+        const uint32_t sbits = ksigns[(aux32 >> (7 * il)) & 127u];
+        const uint2 s0 = sgn[sbits & 15], s1 = sgn[sbits >> 4];
+        uint4 out;
+        out.x = w2_u32(__floats2half2_rn(dl * w2_b2f(g0, 0), dl * w2_b2f(g0, 1))) ^ s0.x;
+        out.y = w2_u32(__floats2half2_rn(dl * w2_b2f(g0, 2), dl * w2_b2f(g0, 3))) ^ s0.y;
+        out.z = w2_u32(__floats2half2_rn(dl * w2_b2f(g1, 0), dl * w2_b2f(g1, 1))) ^ s1.x;
+        out.w = w2_u32(__floats2half2_rn(dl * w2_b2f(g1, 2), dl * w2_b2f(g1, 3))) ^ s1.y;
+        *reinterpret_cast<uint4*>(o + 8 * il) = out;
+    }
+}
 // IQ4_NL block at b -> 32 halves at o, natural order (value j: the low nibble of byte j, value j + 16: its high nibble); the product
 // of two exact halves rounded once, as cvt<__half>(d * kvalues_iq4nl[q])
 __device__ __forceinline__ void w2_dq_iq4_nl(const uint8_t* b, __half* o, const half2* __restrict__ kv) {
@@ -7828,57 +7951,196 @@ __device__ __forceinline__ void w2_dq_iq4_nl(const uint8_t* b, __half* o, const 
         *reinterpret_cast<uint2*>(o + 16 + 4 * i) = hi;
     }
 }
+// IQ4_XS sub-block `sb` (0..7) at rr -> 32 halves at o, natural order (exact FP32 scale*val matching dq_iq4_xs)
+__device__ __forceinline__ void w2_dq_iq4_xs(const uint8_t* rr, int sb, __half* o, const half2* __restrict__ kv) {
+    const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(rr)));
+    const uint16_t sh = *reinterpret_cast<const uint16_t*>(rr + 2);
+    const int ls = ((rr[4 + (sb >> 1)] >> (4 * (sb & 1))) & 0xf) | (((sh >> (2 * sb)) & 3) << 4);
+    const float dl = d * (float) (ls - 32);
+    const uint8_t* q4 = rr + 8 + 16 * sb;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t q = w2_ld_b2(q4 + 4 * i);
+        const float2 t0 = __half22float2(kv[q & 0xff]);
+        const float2 t1 = __half22float2(kv[(q >> 8) & 0xff]);
+        const float2 t2 = __half22float2(kv[(q >> 16) & 0xff]);
+        const float2 t3 = __half22float2(kv[q >> 24]);
+        uint2 lo, hi;
+        lo.x = w2_u32(__floats2half2_rn(dl * t0.x, dl * t1.x));
+        lo.y = w2_u32(__floats2half2_rn(dl * t2.x, dl * t3.x));
+        hi.x = w2_u32(__floats2half2_rn(dl * t0.y, dl * t1.y));
+        hi.y = w2_u32(__floats2half2_rn(dl * t2.y, dl * t3.y));
+        *reinterpret_cast<uint2*>(o + 4 * i) = lo;
+        *reinterpret_cast<uint2*>(o + 16 + 4 * i) = hi;
+    }
+}
+// Q2_0 block at b (64 values), half32 in {0, 1} -> 32 halves at o, natural order: d * (code - 1) for code in 0..3
+__device__ __forceinline__ void w2_dq_q2_0(const uint8_t* b, int half32, __half* o) {
+    const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(b)));
+    const uint16_t h0 = __half_as_ushort(__float2half_rn(-d));
+    const uint16_t h1 = __half_as_ushort(__float2half_rn(0.0f));
+    const uint16_t h2 = __half_as_ushort(__float2half_rn(d));
+    const uint16_t h3 = __half_as_ushort(__float2half_rn(2.0f * d));
+    const uint16_t ht[4] = {h0, h1, h2, h3};
+    const uint32_t q0 = w2_ld_b2(b + 2 + 8 * half32);
+    const uint32_t q1 = w2_ld_b2(b + 6 + 8 * half32);
+    auto pack4 = [&](uint32_t byte) -> uint2 {
+        return make_uint2((uint32_t) ht[byte & 3u] | ((uint32_t) ht[(byte >> 2) & 3u] << 16),
+                          (uint32_t) ht[(byte >> 4) & 3u] | ((uint32_t) ht[(byte >> 6) & 3u] << 16));
+    };
+    const uint2 a0 = pack4(q0 & 0xffu), a1 = pack4((q0 >> 8) & 0xffu);
+    const uint2 a2 = pack4((q0 >> 16) & 0xffu), a3 = pack4(q0 >> 24);
+    const uint2 b0 = pack4(q1 & 0xffu), b1 = pack4((q1 >> 8) & 0xffu);
+    const uint2 b2 = pack4((q1 >> 16) & 0xffu), b3 = pack4(q1 >> 24);
+    *reinterpret_cast<uint4*>(o + 0)  = make_uint4(a0.x, a0.y, a1.x, a1.y);
+    *reinterpret_cast<uint4*>(o + 8)  = make_uint4(a2.x, a2.y, a3.x, a3.y);
+    *reinterpret_cast<uint4*>(o + 16) = make_uint4(b0.x, b0.y, b1.x, b1.y);
+    *reinterpret_cast<uint4*>(o + 24) = make_uint4(b2.x, b2.y, b3.x, b3.y);
+}
+// Q4_K super-block at rr (144 bytes, 4B-aligned), sub-block `sb` (0..7) -> 32 halves at o via FP16x2 LUT + __hfma2
+__device__ __forceinline__ void w2_dq_q4_k(const uint8_t* rr, int sb, __half* o, const half2* __restrict__ lut) {
+    const __half2 dm = *reinterpret_cast<const __half2*>(rr);
+    uint8_t sc, m;
+    get_scale_min_k4(sb, rr + 4, sc, m);
+    const half2 d2 = __float2half2_rn(__half2float(__low2half(dm)) * (float) sc);
+    const half2 nm2 = __float2half2_rn(-__half2float(__high2half(dm)) * (float) m);
+    const int il = sb >> 1, is_hi = sb & 1;
+    const uint8_t* q = rr + 16 + 32 * il;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const uint32_t w = *reinterpret_cast<const uint32_t*>(q + 4 * i);
+        const half2 t0 = lut[w & 0xffu], t1 = lut[(w >> 8) & 0xffu], t2 = lut[(w >> 16) & 0xffu], t3 = lut[w >> 24];
+        const half2 q01 = is_hi ? __highs2half2(t0, t1) : __lows2half2(t0, t1);
+        const half2 q23 = is_hi ? __highs2half2(t2, t3) : __lows2half2(t2, t3);
+        *reinterpret_cast<uint2*>(o + 4 * i) = make_uint2(w2_u32(__hfma2(q01, d2, nm2)), w2_u32(__hfma2(q23, d2, nm2)));
+    }
+}
+// Q5_K super-block at rr (176 bytes, 4B-aligned), sub-block `sb` (0..7) -> 32 halves at o via FP16x2 LUT + __hfma2
+__device__ __forceinline__ void w2_dq_q5_k(const uint8_t* rr, int sb, __half* o, const half2* __restrict__ lut) {
+    const __half2 dm = *reinterpret_cast<const __half2*>(rr);
+    uint8_t sc, m;
+    get_scale_min_k4(sb, rr + 4, sc, m);
+    const half2 d2 = __float2half2_rn(__half2float(__low2half(dm)) * (float) sc);
+    const half2 nm2 = __float2half2_rn(-__half2float(__high2half(dm)) * (float) m);
+    const int il = sb >> 1, is_hi = sb & 1;
+    const uint32_t hm = 1u << sb;
+    const uint8_t* qh = rr + 16;
+    const uint8_t* ql = rr + 48 + 32 * il;
+    const half2 hb[4] = {
+        __halves2half2(__int2half_rn(0), __int2half_rn(0)),
+        __halves2half2(__int2half_rn(16), __int2half_rn(0)),
+        __halves2half2(__int2half_rn(0), __int2half_rn(16)),
+        __halves2half2(__int2half_rn(16), __int2half_rn(16)),
+    };
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const uint32_t wl = *reinterpret_cast<const uint32_t*>(ql + 4 * i);
+        const uint32_t wh = *reinterpret_cast<const uint32_t*>(qh + 4 * i);
+        const half2 t0 = lut[wl & 0xffu], t1 = lut[(wl >> 8) & 0xffu], t2 = lut[(wl >> 16) & 0xffu], t3 = lut[wl >> 24];
+        const half2 q01 = is_hi ? __highs2half2(t0, t1) : __lows2half2(t0, t1);
+        const half2 q23 = is_hi ? __highs2half2(t2, t3) : __lows2half2(t2, t3);
+        const int b01 = (((wh >> 0) & hm) ? 1 : 0) | (((wh >> 8) & hm) ? 2 : 0);
+        const int b23 = (((wh >> 16) & hm) ? 1 : 0) | (((wh >> 24) & hm) ? 2 : 0);
+        *reinterpret_cast<uint2*>(o + 4 * i) = make_uint2(
+            w2_u32(__hfma2(__hadd2(q01, hb[b01]), d2, nm2)),
+            w2_u32(__hfma2(__hadd2(q23, hb[b23]), d2, nm2)));
+    }
+}
+// Q6_K super-block at rr (210 bytes, 2B-aligned), sub-block `sb` (0..7) -> 32 halves at o via FP16x2 LUT + __hmul2
+__device__ __forceinline__ void w2_dq_q6_k(const uint8_t* rr, int sb, __half* o, const half2* __restrict__ lut) {
+    const float d = __half2float(__ushort_as_half(*reinterpret_cast<const uint16_t*>(rr + 208)));
+    const int ip = sb >> 2, qp = sb & 3;
+    const int is_hi = (qp & 2) != 0;
+    const int qh_sh = 2 * qp;
+    const uint8_t* ql = rr + 64 * ip + 32 * (qp & 1);
+    const uint8_t* qh = rr + 128 + 32 * ip;
+    const half2 d0 = __float2half2_rn(d * (float) (int8_t) rr[192 + 2 * sb]);
+    const half2 d1 = __float2half2_rn(d * (float) (int8_t) rr[192 + 2 * sb + 1]);
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const half2 ds = (i < 4) ? d0 : d1;
+        const uint32_t wl = w2_ld_b2(ql + 4 * i);
+        const uint32_t wh = w2_ld_b2(qh + 4 * i);
+        const half2 t0 = lut[wl & 0xffu], t1 = lut[(wl >> 8) & 0xffu], t2 = lut[(wl >> 16) & 0xffu], t3 = lut[wl >> 24];
+        const half2 q01 = is_hi ? __highs2half2(t0, t1) : __lows2half2(t0, t1);
+        const half2 q23 = is_hi ? __highs2half2(t2, t3) : __lows2half2(t2, t3);
+        const half2 h01 = __halves2half2(__int2half_rn((((wh >> (0 + qh_sh)) & 3u) << 4) - 32),
+                                         __int2half_rn((((wh >> (8 + qh_sh)) & 3u) << 4) - 32));
+        const half2 h23 = __halves2half2(__int2half_rn((((wh >> (16 + qh_sh)) & 3u) << 4) - 32),
+                                         __int2half_rn((((wh >> (24 + qh_sh)) & 3u) << 4) - 32));
+        *reinterpret_cast<uint2*>(o + 4 * i) = make_uint2(
+            w2_u32(__hmul2(__hadd2(q01, h01), ds)),
+            w2_u32(__hmul2(__hadd2(q23, h23), ds)));
+    }
+}
 
-template <int TY>
-__global__ void __launch_bounds__(W2_NT, 2) gemm_iq_f16_w2_kernel(const uint8_t* __restrict__ W, size_t expert_bytes, size_t row_bytes,
-                                                                  int K, const __half* __restrict__ X, int ldx,
-                                                                  const int32_t* __restrict__ bounds, int ch_per_e,
-                                                                  float* __restrict__ Y, int ldy) {
+template <int TY, int CB = W2_CB, int MIN_CTA = 2, bool USE_PTRS = false>
+__global__ void __launch_bounds__(W2_NT, MIN_CTA) gemm_iq_f16_w2_kernel(const uint8_t* __restrict__ W, size_t expert_bytes,
+                                                                        WmmaPtrTable ptrs, size_t row_bytes,
+                                                                        int K, const __half* __restrict__ X, int ldx,
+                                                                        const int32_t* __restrict__ bounds, int ch_per_e,
+                                                                        float* __restrict__ Y, int ldy) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700   // the sm_60 pass of a multi-arch build has no nvcuda::wmma (the host never launches these there)
     using namespace nvcuda;
     using tr = w2_traits<TY>;
-    constexpr int NL = w2_nl<TY>(), NSUB = tr::raw_k / W2_KT;
+    constexpr int NL = w2_nl_reg<TY>(), NSUB = tr::raw_k / W2_KT;
+    constexpr int FA_N = (CB / 2) / 16;   // 2 for CB=64, 4 for CB=128
+    constexpr int YU_N = CB / 32;         // 2 for CB=64, 4 for CB=128
     __shared__ __align__(128) __half xs[W2_RB * W2_LD];
-    __shared__ __align__(128) __half ys[W2_CB * W2_LD];
+    __shared__ __align__(128) __half ys[CB * W2_LD];
     __shared__ uint2 tab[tr::ntab];
-    __shared__ uint32_t raw[W2_RB * tr::segw_s];
+    extern __shared__ uint32_t raw[];
 
     const int e = blockIdx.y / ch_per_e, ch = blockIdx.y % ch_per_e;
-    const int c0 = bounds[e] + ch * W2_CB, r1 = bounds[e + 1];
+    const int c0 = bounds[e] + ch * CB, r1 = bounds[e + 1];
     if (c0 >= r1) return;
-    const int ncol = min(W2_CB, r1 - c0);
+    const int ncol = min(CB, r1 - c0);
     const int n0 = blockIdx.x * W2_RB;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
-    const int wr = warp & 3, wc = warp >> 2;                     // weight rows wr*32, sorted rows wc*32
-    const uint8_t* xb = W + (size_t) e * expert_bytes + (size_t) n0 * row_bytes;
+    const int wr = warp & 3, wc = warp >> 2;                     // weight rows wr*32, sorted rows wc*(CB/2)
+    const uint8_t* xb = (USE_PTRS ? ptrs.p[e] : (W + (size_t) e * expert_bytes)) + (size_t) n0 * row_bytes;
     const int nrs = K / tr::raw_k;
 
     uint32_t R[NL];
     w2_raw_ld<TY>(R, xb, row_bytes, 0, tid);
-    const int yq = tid & 7, yc = tid >> 3;                       // 16-byte part yq of sorted rows yc and yc + 32
-    uint4 Yr[2];
+    const int yq = tid & 7, yc = tid >> 3;                       // 16-byte part yq of sorted rows yc + 32*u
+    uint4 Yr[YU_N];
     auto load_y = [&](int k0) {
 #pragma unroll
-        for (int u = 0; u < 2; ++u) {
+        for (int u = 0; u < YU_N; ++u) {
             const int c = yc + 32 * u;
             Yr[u] = c < ncol ? *reinterpret_cast<const uint4*>(X + (size_t) (c0 + c) * ldx + k0 + 8 * yq) : make_uint4(0, 0, 0, 0);
         }
     };
     load_y(0);
-    if constexpr (TY == 20) {
+    if constexpr (TY == 20 || TY == 23) {
         reinterpret_cast<half2*>(tab)[tid] = __halves2half2(__int2half_rn(kvalues_iq4nl[tid & 15]), __int2half_rn(kvalues_iq4nl[tid >> 4]));
+    } else if constexpr (TY == 12 || TY == 13 || TY == 14) {
+        reinterpret_cast<half2*>(tab)[tid] = __halves2half2(__int2half_rn(tid & 15), __int2half_rn(tid >> 4));
+    } else if constexpr (TY == 42) {
+        // no table needed for Q2_0
+    } else if constexpr (TY == 21) {
+        for (int i = tid; i < 512; i += W2_NT) reinterpret_cast<uint32_t*>(tab)[i] = iq3s_grid[i];
+        if (tid < 16)
+            tab[256 + tid] = make_uint2(((tid >> 0) & 1u) << 15 | ((tid >> 1) & 1u) << 31, ((tid >> 2) & 1u) << 15 | ((tid >> 3) & 1u) << 31);
+    } else if constexpr (TY == 18) {
+        reinterpret_cast<uint32_t*>(tab)[tid] = iq3xxs_grid[tid];
+        if (tid < 16)
+            tab[128 + tid] = make_uint2(((tid >> 0) & 1u) << 15 | ((tid >> 1) & 1u) << 31, ((tid >> 2) & 1u) << 15 | ((tid >> 3) & 1u) << 31);
+        if (tid < 128)
+            reinterpret_cast<uint8_t*>(tab + 144)[tid] = ksigns_iq2xs[tid];
     } else {
         for (int i = tid; i < 1024; i += W2_NT) tab[i] = reinterpret_cast<const uint2*>(iq2s_grid)[i];
         if (tid < 16)   // a sign nibble -> masks of its bits 0-1 and 2-3 (bit 2p -> bit 15, bit 2p + 1 -> bit 31)
             tab[1024 + tid] = make_uint2(((tid >> 0) & 1u) << 15 | ((tid >> 1) & 1u) << 31, ((tid >> 2) & 1u) << 15 | ((tid >> 3) & 1u) << 31);
     }
-    w2_raw_st<TY>(R, raw, tid);
+    w2_raw_st<TY>(R, raw, xb, row_bytes, 0, tid);
     if (nrs > 1) w2_raw_ld<TY>(R, xb, row_bytes, 1, tid);
     __syncthreads();
 
-    wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[2][2];
+    wmma::fragment<wmma::accumulator, 16, 16, 16, float> acc[FA_N][2];
 #pragma unroll
-    for (int a = 0; a < 2; ++a)
+    for (int a = 0; a < FA_N; ++a)
 #pragma unroll
         for (int b = 0; b < 2; ++b) wmma::fill_fragment(acc[a][b], 0.0f);
     const int xr = tid % W2_RB, sub = tid / W2_RB;
@@ -7891,31 +8153,37 @@ __global__ void __launch_bounds__(W2_NT, 2) gemm_iq_f16_w2_kernel(const uint8_t*
         for (int h = 0; h < NSUB; ++h) {
             const int k0 = (rs * NSUB + h) * W2_KT;
             if constexpr (TY == 20) w2_dq_iq4_nl(rr + 18 * (2 * h + sub), xrow, reinterpret_cast<const half2*>(tab));
+            else if constexpr (TY == 23) w2_dq_iq4_xs(rr, 2 * h + sub, xrow, reinterpret_cast<const half2*>(tab));
+            else if constexpr (TY == 42) w2_dq_q2_0(rr + 18 * h, sub, xrow);
+            else if constexpr (TY == 12) w2_dq_q4_k(rr, 2 * h + sub, xrow, reinterpret_cast<const half2*>(tab));
+            else if constexpr (TY == 13) w2_dq_q5_k(rr, 2 * h + sub, xrow, reinterpret_cast<const half2*>(tab));
+            else if constexpr (TY == 14) w2_dq_q6_k(rr, 2 * h + sub, xrow, reinterpret_cast<const half2*>(tab));
+            else if constexpr (TY == 21) w2_dq_iq3_s(rr, 2 * h + sub, xrow, tab);
+            else if constexpr (TY == 18) w2_dq_iq3_xxs(rr, 2 * h + sub, xrow, tab);
             else w2_dq_iq2_s(rr, 2 * h + sub, xrow, tab);
 #pragma unroll
-            for (int u = 0; u < 2; ++u) *reinterpret_cast<uint4*>(ys + (yc + 32 * u) * W2_LD + 8 * yq) = Yr[u];
+            for (int u = 0; u < YU_N; ++u) *reinterpret_cast<uint4*>(ys + (yc + 32 * u) * W2_LD + 8 * yq) = Yr[u];
             __syncthreads();
             if (k0 + W2_KT < K) load_y(k0 + W2_KT);
-            if (wc * 32 < ncol) {                                // warp-uniform: sorted rows past the expert's skip their mma
+            if (wc * (CB / 2) < ncol) {                          // warp-uniform: sorted rows past the expert's skip their mma
 #pragma unroll
                 for (int kk = 0; kk < W2_KT; kk += 16) {
-                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> a[2];
                     wmma::fragment<wmma::matrix_b, 16, 16, 16, __half, wmma::col_major> b[2];
 #pragma unroll
-                    for (int f = 0; f < 2; ++f) {
-                        wmma::load_matrix_sync(a[f], ys + (wc * 32 + f * 16) * W2_LD + kk, W2_LD);
+                    for (int f = 0; f < 2; ++f)
                         wmma::load_matrix_sync(b[f], xs + (wr * 32 + f * 16) * W2_LD + kk, W2_LD);
-                    }
 #pragma unroll
-                    for (int fa = 0; fa < 2; ++fa) {
-                        if (wc * 32 + fa * 16 >= ncol) break;
+                    for (int fa = 0; fa < FA_N; ++fa) {
+                        if (wc * (CB / 2) + fa * 16 >= ncol) break;
+                        wmma::fragment<wmma::matrix_a, 16, 16, 16, __half, wmma::row_major> a;
+                        wmma::load_matrix_sync(a, ys + (wc * (CB / 2) + fa * 16) * W2_LD + kk, W2_LD);
 #pragma unroll
-                        for (int fb = 0; fb < 2; ++fb) wmma::mma_sync(acc[fa][fb], a[fa], b[fb], acc[fa][fb]);
+                        for (int fb = 0; fb < 2; ++fb) wmma::mma_sync(acc[fa][fb], a, b[fb], acc[fa][fb]);
                     }
                 }
             }
             if (h == NSUB - 1 && rs + 1 < nrs) {                 // nobody reads raw between the barrier above and the one below
-                w2_raw_st<TY>(R, raw, tid);
+                w2_raw_st<TY>(R, raw, xb, row_bytes, rs + 1, tid);
                 if (rs + 2 < nrs) w2_raw_ld<TY>(R, xb, row_bytes, rs + 2, tid);
             }
             __syncthreads();
@@ -7924,8 +8192,8 @@ __global__ void __launch_bounds__(W2_NT, 2) gemm_iq_f16_w2_kernel(const uint8_t*
     // full 16-row tiles straight to Y; the expert's last partial one through the warp's 16 x 16 scratch (ys is free now)
     float* scr = reinterpret_cast<float*>(ys) + warp * 256;
 #pragma unroll
-    for (int fa = 0; fa < 2; ++fa) {
-        const int t0 = wc * 32 + fa * 16;
+    for (int fa = 0; fa < FA_N; ++fa) {
+        const int t0 = wc * (CB / 2) + fa * 16;
         if (t0 >= ncol) break;
 #pragma unroll
         for (int fb = 0; fb < 2; ++fb) {
@@ -7948,7 +8216,94 @@ bool w2_on() {
     static const bool v = [] { const char* e = std::getenv("STRATA_PF_WMMA2"); return e && e[0] == '1'; }();
     return v;
 }
+
+template <bool USE_PTRS>
+bool launch_w2(int ty, const void* W, size_t expert_bytes, const WmmaPtrTable& ptrs, int n_out, int K, const void* X, int ldx,
+               const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream) {
+    if (!w2_on() || n_out % W2_RB != 0 || ldx % 8 != 0 || ldy % 8 != 0 || (uintptr_t) X % 16 != 0 || (uintptr_t) Y % 32 != 0)
+        return false;
+    if constexpr (!USE_PTRS) {
+        if ((uintptr_t) W % 4 != 0 || expert_bytes % 4 != 0) return false;
+    } else {
+        if (n_experts > 16) return false;
+        for (int i = 0; i < n_experts; ++i)
+            if ((uintptr_t) ptrs.p[i] % 4 != 0) return false;
+    }
+    const bool ok_ty = ((ty == 22 || ty == 21 || ty == 18 || ty == 23) && K % 512 == 0) ||
+                       ((ty == 12 || ty == 13 || ty == 14) && K % 256 == 0) ||
+                       ((ty == 20 || ty == 42) && K % 128 == 0);
+    if (!ok_ty) return false;
+    const size_t rb = iq_row_bytes(ty, K);
+    if (rb % 4 != 0) return false;
+    const bool use128 = (ty == 12 || ty == 13 || ty == 14) && max_rows > 64;
+    const int cb = use128 ? 128 : W2_CB;
+    const int ch = (max_rows + cb - 1) / cb;
+    if ((long long) n_experts * ch > 65535) return false;
+    const dim3 grid2((unsigned) (n_out / W2_RB), (unsigned) (n_experts * ch));
+    cudaStream_t s2 = (cudaStream_t) stream;
+    static bool w2_attr[64];
+    int dev2 = 0;
+    if (cudaGetDevice(&dev2) == cudaSuccess && dev2 >= 0 && dev2 < 64 && !w2_attr[dev2]) {
+        auto prep = [](const void* fn, int segw_s) {
+            const int sm = (int) ((size_t) W2_RB * (size_t) segw_s * sizeof(uint32_t));
+            cudaFuncSetAttribute(fn, cudaFuncAttributeMaxDynamicSharedMemorySize, sm);
+            cudaFuncSetAttribute(fn, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+        };
+        prep((const void*) gemm_iq_f16_w2_kernel<22, 64, 2, USE_PTRS>, w2_traits<22>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<21, 64, 2, USE_PTRS>, w2_traits<21>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<18, 64, 2, USE_PTRS>, w2_traits<18>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<23, 64, 2, USE_PTRS>, w2_traits<23>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<42, 64, 2, USE_PTRS>, w2_traits<42>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<20, 64, 2, USE_PTRS>, w2_traits<20>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<12, 64, 2, USE_PTRS>, w2_traits<12>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<13, 64, 1, USE_PTRS>, w2_traits<13>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<14, 64, 1, USE_PTRS>, w2_traits<14>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<12, 128, 1, USE_PTRS>, w2_traits<12>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<13, 128, 1, USE_PTRS>, w2_traits<13>::segw_s);
+        prep((const void*) gemm_iq_f16_w2_kernel<14, 128, 1, USE_PTRS>, w2_traits<14>::segw_s);
+        w2_attr[dev2] = true;
+    }
+    auto rsm = [](int segw_s) { return (size_t) W2_RB * (size_t) segw_s * sizeof(uint32_t); };
+    if (use128) {
+        if (ty == 12)
+            gemm_iq_f16_w2_kernel<12, 128, 1, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<12>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+        else if (ty == 13)
+            gemm_iq_f16_w2_kernel<13, 128, 1, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<13>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+        else
+            gemm_iq_f16_w2_kernel<14, 128, 1, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<14>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    } else if (ty == 22)
+        gemm_iq_f16_w2_kernel<22, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<22>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 21)
+        gemm_iq_f16_w2_kernel<21, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<21>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 18)
+        gemm_iq_f16_w2_kernel<18, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<18>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 23)
+        gemm_iq_f16_w2_kernel<23, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<23>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 42)
+        gemm_iq_f16_w2_kernel<42, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<42>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 12)
+        gemm_iq_f16_w2_kernel<12, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<12>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 13)
+        gemm_iq_f16_w2_kernel<13, 64, 1, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<13>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else if (ty == 14)
+        gemm_iq_f16_w2_kernel<14, 64, 1, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<14>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    else
+        gemm_iq_f16_w2_kernel<20, 64, 2, USE_PTRS><<<grid2, W2_NT, rsm(w2_traits<20>::segw_s), s2>>>((const uint8_t*) W, expert_bytes, ptrs, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
+    return cudaGetLastError() == cudaSuccess;
+}
 }  // namespace
+
+bool gemm_iq_f16_grouped_ptrs(int ty, const WmmaPtrTable& ptrs, int n_out, int K, const void* X, int ldx,
+                              const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream) {
+    if (n_out % WG_BN != 0 || n_experts <= 0 || max_rows <= 0 || ldy % 4 != 0) return false;
+    {
+        int cur = 0, major = 0;
+        if (cudaGetDevice(&cur) != cudaSuccess || cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, cur) != cudaSuccess ||
+            major < 7)
+            return false;
+    }
+    return launch_w2<true>(ty, nullptr, 0, ptrs, n_out, K, X, ldx, bounds, n_experts, max_rows, Y, ldy, stream);
+}
 
 bool gemm_iq_f16_grouped(int ty, const void* W, size_t expert_bytes, int n_out, int K, const void* X, int ldx,
                          const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream) {
@@ -7959,21 +8314,10 @@ bool gemm_iq_f16_grouped(int ty, const void* W, size_t expert_bytes, int n_out, 
             major < 7)
             return false;
     }
-    // STRATA_PF_WMMA2=1 (opt-in): IQ2_S gate/up and IQ4_NL down through gemm_iq_f16_w2_kernel (above)
-    if (w2_on() && n_out % W2_RB == 0 && ldx % 8 == 0 && ldy % 8 == 0 && (uintptr_t) X % 16 == 0 && (uintptr_t) Y % 32 == 0 &&
-        (uintptr_t) W % 4 == 0 && expert_bytes % 4 == 0 && ((ty == 22 && K % 512 == 0) || (ty == 20 && K % 128 == 0))) {
-        const size_t rb = iq_row_bytes(ty, K);
-        const int ch = (max_rows + W2_CB - 1) / W2_CB;
-        if (rb % 4 == 0 && (long long) n_experts * ch <= 65535) {
-            const dim3 grid2((unsigned) (n_out / W2_RB), (unsigned) (n_experts * ch));
-            cudaStream_t s2 = (cudaStream_t) stream;
-            if (ty == 22)
-                gemm_iq_f16_w2_kernel<22><<<grid2, W2_NT, 0, s2>>>((const uint8_t*) W, expert_bytes, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
-            else
-                gemm_iq_f16_w2_kernel<20><<<grid2, W2_NT, 0, s2>>>((const uint8_t*) W, expert_bytes, rb, K, (const __half*) X, ldx, bounds, ch, Y, ldy);
-            return cudaGetLastError() == cudaSuccess;
-        }
-    }
+    // STRATA_PF_WMMA2=1 (opt-in): IQ2_S / IQ3_S / IQ3_XXS / IQ4_XS / Q4_K / Q5_K / Q6_K and IQ4_NL / Q2_0 through gemm_iq_f16_w2_kernel (above)
+    WmmaPtrTable dummy{};
+    if (launch_w2<false>(ty, W, expert_bytes, dummy, n_out, K, X, ldx, bounds, n_experts, max_rows, Y, ldy, stream))
+        return true;
     const bool q20 = ty == 42;
     const bool nl = ty == 20 && K % 256 != 0;   // IQ4_NL down (K=640): there is no WK=256 path for this K
     if (q20 || nl ? K % 128 != 0 : (K % 256 != 0 || !is_iq(ty))) return false;
@@ -8008,6 +8352,9 @@ bool gemm_iq_f16_grouped(int ty, const void* W, size_t expert_bytes, int n_out, 
 #else
 namespace strata::kernels {
 bool gemm_iq_f16_grouped(int, const void*, size_t, int, int, const void*, int, const int32_t*, int, int, float*, int, void*) {
+    return false;
+}
+bool gemm_iq_f16_grouped_ptrs(int, const WmmaPtrTable&, int, int, const void*, int, const int32_t*, int, int, float*, int, void*) {
     return false;
 }
 }  // namespace strata::kernels
