@@ -1,0 +1,662 @@
+{
+  "df2_q4_s6_c35": {
+    "name": "df2_q4_s6_c35",
+    "drafting": "dflash2",
+    "extra_args": [
+      "--draft",
+      "dflash2",
+      "--draft-model",
+      "<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
+      "--draft-tap",
+      "block-input",
+      "--draft-fallback",
+      "none",
+      "--mtp-draft-vocab",
+      "<STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin",
+      "--spec",
+      "6",
+      "--draft-conf",
+      "0.35"
+    ],
+    "extra_env": {
+      "STRATA_DECODE_TIMING": "1"
+    },
+    "ready_s": 25.02,
+    "hw_loaded": {
+      "vram_used_mib": 30374.0,
+      "vram_free_mib": 2121.0,
+      "power_w": 41.98,
+      "temp_c": 47.0
+    },
+    "scenarios": {
+      "chat_256": {
+        "prompt_tokens": 49,
+        "completion_tokens": 256,
+        "ttft_s": 0.173,
+        "wall_s": 1.674,
+        "http_prompt_tps": 282.9,
+        "http_decode_tps": 169.88,
+        "sha256": "32f840ec4531e16b",
+        "out_len": 1305,
+        "preview": "During autoregressive decoding, each generated token requires a full forward pass through the model, and in a Mixture-of-Experts architecture the router activat"
+      },
+      "code_512": {
+        "prompt_tokens": 171,
+        "completion_tokens": 512,
+        "ttft_s": 0.251,
+        "wall_s": 2.455,
+        "http_prompt_tps": 680.0,
+        "http_decode_tps": 231.91,
+        "sha256": "d21bce9216368639",
+        "out_len": 2231,
+        "preview": "```python \"\"\" task_scheduler.py \u00e2\u0080\u0094 Production-ready async task scheduler with priority queuing, bounded concurrency, exponential backoff retries, cancellation,"
+      },
+      "ctx_4k": {
+        "prompt_tokens": 4390,
+        "completion_tokens": 256,
+        "ttft_s": 1.146,
+        "wall_s": 2.753,
+        "http_prompt_tps": 3829.1,
+        "http_decode_tps": 158.74,
+        "sha256": "6c00df9f5540a95d",
+        "out_len": 1225,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI-Compatible API Facade** The server exposes an OpenAI-compatible endpo"
+      },
+      "ctx_16k": {
+        "prompt_tokens": 17212,
+        "completion_tokens": 256,
+        "ttft_s": 4.278,
+        "wall_s": 5.631,
+        "http_prompt_tps": 4023.5,
+        "http_decode_tps": 188.46,
+        "sha256": "810e732d9378b2f0",
+        "out_len": 1004,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI/Anthropic API Compatibility Layer** - Serves as a drop-in replacement"
+      },
+      "ctx_32k": {
+        "prompt_tokens": 32748,
+        "completion_tokens": 512,
+        "ttft_s": 7.852,
+        "wall_s": 10.829,
+        "http_prompt_tps": 4170.6,
+        "http_decode_tps": 171.63,
+        "sha256": "8163ec08b6dbadd2",
+        "out_len": 2004,
+        "preview": "# Technical Architecture Review: Strata Inference Engine  ## 1. GPU Kernel Execution and Tensor-Core Utilization  The Strata engine's GPU execution model is bui"
+      }
+    },
+    "log": {
+      "expert_slots": 10240,
+      "vram_free_loaded_mib": 2204,
+      "window_warmup": "ms per width 1:9 2:10 3:12 4:13 5:15 6:17 7:20 8:22, total 354 ms",
+      "df2_lines": [
+        "[strata] 2026-12-05 00:25:01 engine started: <STRATA_V0227>/build-sm70-q4lite/strata --serve --draft dflash2 --pack <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl --native <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --native-dense-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --ple-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf --expert-profile <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl/expert-profile.bin --expert-cache 10240 --prefill 8192 --max-context 262144 --kv int8 --lookup-max-t 8 --resident-experts --no-prefill-borrow --ple-io ram --vram-reserve-mib 512 --draft-model <STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack --draft-tap block-input --draft-fallback none --mtp-draft-vocab <STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin --spec 6 --draft-conf 0.35 --conversation-cache-mib 9984",
+        "strata dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+        "strata dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)",
+        "strata serve: DFlash2 drafter on (<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack, graphs captured in 2 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)"
+      ],
+      "engine_reqs": [
+        {
+          "prompt_tok": 49,
+          "read_tok": 49,
+          "prompt_ms": 149,
+          "prompt_tps": 329.7,
+          "gen_tok": 256,
+          "gen_ms": 1521,
+          "gen_tps": 168.3,
+          "draft_acc": 129,
+          "draft_tot": 219,
+          "acc_pct": 58.9,
+          "tok_per_step": 2.02
+        },
+        {
+          "prompt_tok": 171,
+          "read_tok": 171,
+          "prompt_ms": 224,
+          "prompt_tps": 763.3,
+          "gen_tok": 512,
+          "gen_ms": 2226,
+          "gen_tps": 230.0,
+          "draft_acc": 367,
+          "draft_tot": 537,
+          "acc_pct": 68.3,
+          "tok_per_step": 3.53
+        },
+        {
+          "prompt_tok": 4390,
+          "read_tok": 4390,
+          "prompt_ms": 1116,
+          "prompt_tps": 3932.7,
+          "gen_tok": 256,
+          "gen_ms": 1626,
+          "gen_tps": 157.5,
+          "draft_acc": 130,
+          "draft_tot": 245,
+          "acc_pct": 53.1,
+          "tok_per_step": 2.03
+        },
+        {
+          "prompt_tok": 17212,
+          "read_tok": 17212,
+          "prompt_ms": 4220,
+          "prompt_tps": 4078.9,
+          "gen_tok": 256,
+          "gen_ms": 1387,
+          "gen_tps": 184.6,
+          "draft_acc": 154,
+          "draft_tot": 235,
+          "acc_pct": 65.5,
+          "tok_per_step": 2.51
+        },
+        {
+          "prompt_tok": 32748,
+          "read_tok": 32748,
+          "prompt_ms": 7777,
+          "prompt_tps": 4210.8,
+          "gen_tok": 512,
+          "gen_ms": 3017,
+          "gen_tps": 169.7,
+          "draft_acc": 290,
+          "draft_tot": 483,
+          "acc_pct": 60.0,
+          "tok_per_step": 2.31
+        }
+      ]
+    }
+  },
+  "df2_q4_s8_c50": {
+    "name": "df2_q4_s8_c50",
+    "drafting": "dflash2",
+    "extra_args": [
+      "--draft",
+      "dflash2",
+      "--draft-model",
+      "<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
+      "--draft-tap",
+      "block-input",
+      "--draft-fallback",
+      "none",
+      "--mtp-draft-vocab",
+      "<STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin",
+      "--spec",
+      "8",
+      "--draft-conf",
+      "0.50"
+    ],
+    "extra_env": {
+      "STRATA_DECODE_TIMING": "1"
+    },
+    "ready_s": 26.03,
+    "hw_loaded": {
+      "vram_used_mib": 30374.0,
+      "vram_free_mib": 2121.0,
+      "power_w": 42.37,
+      "temp_c": 50.0
+    },
+    "scenarios": {
+      "chat_256": {
+        "prompt_tokens": 49,
+        "completion_tokens": 256,
+        "ttft_s": 0.172,
+        "wall_s": 1.711,
+        "http_prompt_tps": 284.1,
+        "http_decode_tps": 165.69,
+        "sha256": "735612c44e2f8bd9",
+        "out_len": 1355,
+        "preview": "During autoregressive decoding, each generated token requires a full forward pass through the model, and for Mixture-of-Experts architectures this means loading"
+      },
+      "code_512": {
+        "prompt_tokens": 171,
+        "completion_tokens": 512,
+        "ttft_s": 0.251,
+        "wall_s": 2.34,
+        "http_prompt_tps": 680.1,
+        "http_decode_tps": 244.63,
+        "sha256": "ea75e1d9f17d147e",
+        "out_len": 2224,
+        "preview": "```python \"\"\" task_scheduler.py \u00e2\u0080\u0094 Production-ready async task scheduler with priority queuing, bounded concurrency, exponential backoff retries, cancellation,"
+      },
+      "ctx_4k": {
+        "prompt_tokens": 4390,
+        "completion_tokens": 256,
+        "ttft_s": 1.15,
+        "wall_s": 2.705,
+        "http_prompt_tps": 3819.0,
+        "http_decode_tps": 163.91,
+        "sha256": "b461d1aec967e3ba",
+        "out_len": 1135,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI/Anthropic-Compatible API Facade** The server exposes a unified infere"
+      },
+      "ctx_16k": {
+        "prompt_tokens": 17212,
+        "completion_tokens": 256,
+        "ttft_s": 4.283,
+        "wall_s": 5.653,
+        "http_prompt_tps": 4019.1,
+        "http_decode_tps": 186.06,
+        "sha256": "7ee436432ff3d52a",
+        "out_len": 982,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI/Anthropic API Compatibility Layer** - Serves as a drop-in replacement"
+      },
+      "ctx_32k": {
+        "prompt_tokens": 32748,
+        "completion_tokens": 512,
+        "ttft_s": 7.854,
+        "wall_s": 10.86,
+        "http_prompt_tps": 4169.4,
+        "http_decode_tps": 170.01,
+        "sha256": "b32c237dcd4ffdf1",
+        "out_len": 2244,
+        "preview": "# Technical Architecture Review: Strata Inference Engine  ## 1. GPU Kernel Execution and Tensor-Core Utilization  The Strata engine's GPU execution model is bui"
+      }
+    },
+    "log": {
+      "expert_slots": 10240,
+      "vram_free_loaded_mib": 2204,
+      "window_warmup": "ms per width 1:9 2:10 3:12 4:13 5:15 6:17 7:20 8:22, total 476 ms",
+      "df2_lines": [
+        "[strata] 2026-12-05 00:25:51 engine started: <STRATA_V0227>/build-sm70-q4lite/strata --serve --draft dflash2 --pack <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl --native <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --native-dense-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --ple-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf --expert-profile <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl/expert-profile.bin --expert-cache 10240 --prefill 8192 --max-context 262144 --kv int8 --lookup-max-t 8 --resident-experts --no-prefill-borrow --ple-io ram --vram-reserve-mib 512 --draft-model <STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack --draft-tap block-input --draft-fallback none --mtp-draft-vocab <STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin --spec 8 --draft-conf 0.50 --conversation-cache-mib 9984",
+        "strata dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+        "strata dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)",
+        "strata serve: DFlash2 drafter on (<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack, graphs captured in 2 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)"
+      ],
+      "engine_reqs": [
+        {
+          "prompt_tok": 49,
+          "read_tok": 49,
+          "prompt_ms": 149,
+          "prompt_tps": 327.8,
+          "gen_tok": 256,
+          "gen_ms": 1558,
+          "gen_tps": 164.4,
+          "draft_acc": 116,
+          "draft_tot": 156,
+          "acc_pct": 74.4,
+          "tok_per_step": 1.83
+        },
+        {
+          "prompt_tok": 171,
+          "read_tok": 171,
+          "prompt_ms": 223,
+          "prompt_tps": 765.8,
+          "gen_tok": 512,
+          "gen_ms": 2112,
+          "gen_tps": 242.5,
+          "draft_acc": 378,
+          "draft_tot": 502,
+          "acc_pct": 75.3,
+          "tok_per_step": 3.82
+        },
+        {
+          "prompt_tok": 4390,
+          "read_tok": 4390,
+          "prompt_ms": 1119,
+          "prompt_tps": 3922.9,
+          "gen_tok": 256,
+          "gen_ms": 1575,
+          "gen_tps": 162.5,
+          "draft_acc": 129,
+          "draft_tot": 197,
+          "acc_pct": 65.5,
+          "tok_per_step": 2.02
+        },
+        {
+          "prompt_tok": 17212,
+          "read_tok": 17212,
+          "prompt_ms": 4226,
+          "prompt_tps": 4072.6,
+          "gen_tok": 256,
+          "gen_ms": 1402,
+          "gen_tps": 182.6,
+          "draft_acc": 148,
+          "draft_tot": 198,
+          "acc_pct": 74.7,
+          "tok_per_step": 2.37
+        },
+        {
+          "prompt_tok": 32748,
+          "read_tok": 32748,
+          "prompt_ms": 7783,
+          "prompt_tps": 4207.8,
+          "gen_tok": 512,
+          "gen_ms": 3040,
+          "gen_tps": 168.4,
+          "draft_acc": 274,
+          "draft_tot": 381,
+          "acc_pct": 71.9,
+          "tok_per_step": 2.15
+        }
+      ]
+    }
+  },
+  "df2_q4_s8_c25": {
+    "name": "df2_q4_s8_c25",
+    "drafting": "dflash2",
+    "extra_args": [
+      "--draft",
+      "dflash2",
+      "--draft-model",
+      "<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
+      "--draft-tap",
+      "block-input",
+      "--draft-fallback",
+      "none",
+      "--mtp-draft-vocab",
+      "<STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin",
+      "--spec",
+      "8",
+      "--draft-conf",
+      "0.25"
+    ],
+    "extra_env": {
+      "STRATA_DECODE_TIMING": "1"
+    },
+    "ready_s": 26.02,
+    "hw_loaded": {
+      "vram_used_mib": 30374.0,
+      "vram_free_mib": 2121.0,
+      "power_w": 42.56,
+      "temp_c": 50.0
+    },
+    "scenarios": {
+      "chat_256": {
+        "prompt_tokens": 49,
+        "completion_tokens": 256,
+        "ttft_s": 0.177,
+        "wall_s": 1.754,
+        "http_prompt_tps": 276.6,
+        "http_decode_tps": 161.68,
+        "sha256": "a15e16b5574406ab",
+        "out_len": 1256,
+        "preview": "During autoregressive decoding, each generated token requires a full forward pass through the model, and in a Mixture-of-Experts architecture the router activat"
+      },
+      "code_512": {
+        "prompt_tokens": 171,
+        "completion_tokens": 512,
+        "ttft_s": 0.267,
+        "wall_s": 2.554,
+        "http_prompt_tps": 641.1,
+        "http_decode_tps": 223.42,
+        "sha256": "1b1a0e70850755db",
+        "out_len": 2107,
+        "preview": "```python \"\"\" task_scheduler.py \u00e2\u0080\u0094 Production-ready async task scheduler with priority queuing, bounded concurrency, exponential backoff retries, cancellation,"
+      },
+      "ctx_4k": {
+        "prompt_tokens": 4390,
+        "completion_tokens": 256,
+        "ttft_s": 1.154,
+        "wall_s": 2.774,
+        "http_prompt_tps": 3803.6,
+        "http_decode_tps": 157.43,
+        "sha256": "11ac1918c34ee488",
+        "out_len": 1196,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI-Compatible API Facade** The server exposes an OpenAI-compatible endpo"
+      },
+      "ctx_16k": {
+        "prompt_tokens": 17212,
+        "completion_tokens": 256,
+        "ttft_s": 4.285,
+        "wall_s": 5.8,
+        "http_prompt_tps": 4017.0,
+        "http_decode_tps": 168.3,
+        "sha256": "ca6733eceb42c2c4",
+        "out_len": 1088,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI-Compatible API Facade** - Exposes `/v1/chat/completions`, `/v1/models"
+      },
+      "ctx_32k": {
+        "prompt_tokens": 32748,
+        "completion_tokens": 512,
+        "ttft_s": 7.889,
+        "wall_s": 10.705,
+        "http_prompt_tps": 4151.2,
+        "http_decode_tps": 181.43,
+        "sha256": "ddd829036bd62605",
+        "out_len": 1943,
+        "preview": "# Technical Architecture Review: Strata Inference Engine  ## 1. GPU Kernel Execution and Tensor-Core Utilization  The Strata engine's GPU execution model is bui"
+      }
+    },
+    "log": {
+      "expert_slots": 10240,
+      "vram_free_loaded_mib": 2204,
+      "window_warmup": "ms per width 1:9 2:10 3:12 4:13 5:15 6:17 7:20 8:22, total 447 ms",
+      "df2_lines": [
+        "[strata] 2026-12-05 00:26:41 engine started: <STRATA_V0227>/build-sm70-q4lite/strata --serve --draft dflash2 --pack <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl --native <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --native-dense-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --ple-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf --expert-profile <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl/expert-profile.bin --expert-cache 10240 --prefill 8192 --max-context 262144 --kv int8 --lookup-max-t 8 --resident-experts --no-prefill-borrow --ple-io ram --vram-reserve-mib 512 --draft-model <STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack --draft-tap block-input --draft-fallback none --mtp-draft-vocab <STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab_en.bin --spec 8 --draft-conf 0.25 --conversation-cache-mib 9984",
+        "strata dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+        "strata dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)",
+        "strata serve: DFlash2 drafter on (<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack, graphs captured in 2 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)"
+      ],
+      "engine_reqs": [
+        {
+          "prompt_tok": 49,
+          "read_tok": 49,
+          "prompt_ms": 150,
+          "prompt_tps": 327.2,
+          "gen_tok": 256,
+          "gen_ms": 1599,
+          "gen_tps": 160.1,
+          "draft_acc": 134,
+          "draft_tot": 282,
+          "acc_pct": 47.5,
+          "tok_per_step": 2.1
+        },
+        {
+          "prompt_tok": 171,
+          "read_tok": 171,
+          "prompt_ms": 232,
+          "prompt_tps": 735.6,
+          "gen_tok": 512,
+          "gen_ms": 2317,
+          "gen_tps": 221.0,
+          "draft_acc": 387,
+          "draft_tot": 648,
+          "acc_pct": 59.7,
+          "tok_per_step": 4.1
+        },
+        {
+          "prompt_tok": 4390,
+          "read_tok": 4390,
+          "prompt_ms": 1122,
+          "prompt_tps": 3913.1,
+          "gen_tok": 256,
+          "gen_ms": 1639,
+          "gen_tps": 156.2,
+          "draft_acc": 141,
+          "draft_tot": 309,
+          "acc_pct": 45.6,
+          "tok_per_step": 2.23
+        },
+        {
+          "prompt_tok": 17212,
+          "read_tok": 17212,
+          "prompt_ms": 4221,
+          "prompt_tps": 4077.8,
+          "gen_tok": 256,
+          "gen_ms": 1555,
+          "gen_tps": 164.7,
+          "draft_acc": 149,
+          "draft_tot": 299,
+          "acc_pct": 49.8,
+          "tok_per_step": 2.39
+        },
+        {
+          "prompt_tok": 32748,
+          "read_tok": 32748,
+          "prompt_ms": 7802,
+          "prompt_tps": 4197.6,
+          "gen_tok": 512,
+          "gen_ms": 2857,
+          "gen_tps": 179.2,
+          "draft_acc": 321,
+          "draft_tot": 557,
+          "acc_pct": 57.6,
+          "tok_per_step": 2.68
+        }
+      ]
+    }
+  },
+  "df2_q4_s8_dvall": {
+    "name": "df2_q4_s8_dvall",
+    "drafting": "dflash2",
+    "extra_args": [
+      "--draft",
+      "dflash2",
+      "--draft-model",
+      "<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack",
+      "--draft-tap",
+      "block-input",
+      "--draft-fallback",
+      "none",
+      "--mtp-draft-vocab",
+      "<STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab.bin",
+      "--spec",
+      "8",
+      "--draft-conf",
+      "0.35"
+    ],
+    "extra_env": {
+      "STRATA_DECODE_TIMING": "1"
+    },
+    "ready_s": 26.02,
+    "hw_loaded": {
+      "vram_used_mib": 30482.0,
+      "vram_free_mib": 2013.0,
+      "power_w": 42.64,
+      "temp_c": 51.0
+    },
+    "scenarios": {
+      "chat_256": {
+        "prompt_tokens": 49,
+        "completion_tokens": 256,
+        "ttft_s": 0.175,
+        "wall_s": 1.726,
+        "http_prompt_tps": 279.7,
+        "http_decode_tps": 164.43,
+        "sha256": "32f840ec4531e16b",
+        "out_len": 1305,
+        "preview": "During autoregressive decoding, each generated token requires a full forward pass through the model, and in a Mixture-of-Experts architecture the router activat"
+      },
+      "code_512": {
+        "prompt_tokens": 171,
+        "completion_tokens": 512,
+        "ttft_s": 0.26,
+        "wall_s": 2.403,
+        "http_prompt_tps": 656.8,
+        "http_decode_tps": 238.54,
+        "sha256": "ec6aeddec86b5ae0",
+        "out_len": 2216,
+        "preview": "```python \"\"\" task_scheduler.py \u00e2\u0080\u0094 Production-ready async task scheduler with priority queuing, bounded concurrency, exponential backoff retries, cancellation,"
+      },
+      "ctx_4k": {
+        "prompt_tokens": 4390,
+        "completion_tokens": 256,
+        "ttft_s": 1.158,
+        "wall_s": 2.679,
+        "http_prompt_tps": 3789.9,
+        "http_decode_tps": 167.73,
+        "sha256": "30eea37f8b7f0711",
+        "out_len": 1165,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI-Compatible API Facade** The server exposes an OpenAI-compatible endpo"
+      },
+      "ctx_16k": {
+        "prompt_tokens": 17212,
+        "completion_tokens": 256,
+        "ttft_s": 4.297,
+        "wall_s": 5.708,
+        "http_prompt_tps": 4005.5,
+        "http_decode_tps": 180.78,
+        "sha256": "4353def282acb184",
+        "out_len": 998,
+        "preview": "## Structured Summary: Strata Server Architecture  ### Architectural Patterns  **1. OpenAI/Anthropic API Compatibility Layer** - Serves as a drop-in replacement"
+      },
+      "ctx_32k": {
+        "prompt_tokens": 32748,
+        "completion_tokens": 512,
+        "ttft_s": 7.882,
+        "wall_s": 10.807,
+        "http_prompt_tps": 4154.6,
+        "http_decode_tps": 174.73,
+        "sha256": "73da9180e10f08c6",
+        "out_len": 2106,
+        "preview": "# Technical Architecture Review: Strata Inference Engine  ## 1. GPU Kernel Execution and Tensor-Core Utilization  The Strata engine's GPU execution model is bui"
+      }
+    },
+    "log": {
+      "expert_slots": 10240,
+      "vram_free_loaded_mib": 2096,
+      "window_warmup": "ms per width 1:9 2:10 3:12 4:13 5:15 6:17 7:20 8:22, total 436 ms",
+      "df2_lines": [
+        "[strata] 2026-12-05 00:27:32 engine started: <STRATA_V0227>/build-sm70-q4lite/strata --serve --draft dflash2 --pack <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl --native <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --native-dense-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/qwen4-35b-a3b-ud-q4_k_xl-trunk40.gguf --ple-gguf <STRATA_DATA>/models/Qwen4-35B-A3B-UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf --expert-profile <STRATA_DATA>/packs/qwen4_35b_ud_q4_k_xl/expert-profile.bin --expert-cache 10240 --prefill 8192 --max-context 262144 --kv int8 --lookup-max-t 8 --resident-experts --no-prefill-borrow --ple-io ram --vram-reserve-mib 512 --draft-model <STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack --draft-tap block-input --draft-fallback none --mtp-draft-vocab <STRATA_DATA>/mtp/qwen4_35b_rt_native/draft_vocab.bin --spec 8 --draft-conf 0.35 --conversation-cache-mib 9984",
+        "strata dflash2: 106299-token draft head (170.3 MiB), drafter 409 MiB of VRAM (Q4_0 weights)",
+        "strata dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)",
+        "strata serve: DFlash2 drafter on (<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack, graphs captured in 2 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)"
+      ],
+      "engine_reqs": [
+        {
+          "prompt_tok": 49,
+          "read_tok": 49,
+          "prompt_ms": 146,
+          "prompt_tps": 335.3,
+          "gen_tok": 256,
+          "gen_ms": 1574,
+          "gen_tps": 162.6,
+          "draft_acc": 129,
+          "draft_tot": 219,
+          "acc_pct": 58.9,
+          "tok_per_step": 2.02
+        },
+        {
+          "prompt_tok": 171,
+          "read_tok": 171,
+          "prompt_ms": 233,
+          "prompt_tps": 735.0,
+          "gen_tok": 512,
+          "gen_ms": 2166,
+          "gen_tps": 236.4,
+          "draft_acc": 388,
+          "draft_tot": 552,
+          "acc_pct": 70.3,
+          "tok_per_step": 4.13
+        },
+        {
+          "prompt_tok": 4390,
+          "read_tok": 4390,
+          "prompt_ms": 1125,
+          "prompt_tps": 3900.6,
+          "gen_tok": 256,
+          "gen_ms": 1540,
+          "gen_tps": 166.2,
+          "draft_acc": 143,
+          "draft_tot": 240,
+          "acc_pct": 59.6,
+          "tok_per_step": 2.27
+        },
+        {
+          "prompt_tok": 17212,
+          "read_tok": 17212,
+          "prompt_ms": 4238,
+          "prompt_tps": 4061.0,
+          "gen_tok": 256,
+          "gen_ms": 1445,
+          "gen_tps": 177.1,
+          "draft_acc": 154,
+          "draft_tot": 240,
+          "acc_pct": 64.2,
+          "tok_per_step": 2.51
+        },
+        {
+          "prompt_tok": 32748,
+          "read_tok": 32748,
+          "prompt_ms": 7806,
+          "prompt_tps": 4195.2,
+          "gen_tok": 512,
+          "gen_ms": 2965,
+          "gen_tps": 172.7,
+          "draft_acc": 309,
+          "draft_tot": 509,
+          "acc_pct": 60.7,
+          "tok_per_step": 2.52
+        }
+      ]
+    }
+  }
+}

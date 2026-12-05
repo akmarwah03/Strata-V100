@@ -1,0 +1,137 @@
+{
+  "name": "r5b_mtp_s4_dven_w4k",
+  "args": [
+    "--mtp",
+    "<STRATA_DATA>/mtp/qwen4_35b_rt_native",
+    "--mtp-draft-vocab",
+    "<STRATA_V0226>/source/terminal/data/draft_vocab_en.bin",
+    "--mtp-q4",
+    "all",
+    "--mtp-window",
+    "4096",
+    "--spec",
+    "4",
+    "--spec-min-p",
+    "0.5"
+  ],
+  "env": {},
+  "drafting": "mtp",
+  "ready_s": 32.03,
+  "hw_loaded": {
+    "vram_mib": 30944.0,
+    "power_w": 41.88,
+    "sm_mhz": 1260.0,
+    "temp_c": 48.0,
+    "ram_used_mib": 18025,
+    "ram_avail_mib": 46201
+  },
+  "chat_128": {
+    "prompt_tokens": 68,
+    "completion_tokens": 128,
+    "ttft_s": 0.228,
+    "wall_s": 1.019,
+    "http_prompt_tps": 297.7,
+    "http_decode_tps": 160.54,
+    "preview": "During autoregressive decode, each generated token requires reading the full set of active model weights from GPU memory into the compute units, and in a Mixture-of-Experts architecture the router sel"
+  },
+  "prompt_4k": {
+    "prompt_tokens": 4413,
+    "completion_tokens": 128,
+    "ttft_s": 1.143,
+    "wall_s": 1.852,
+    "http_prompt_tps": 3862.2,
+    "http_decode_tps": 179.12,
+    "preview": "## Structured Summary: Strata Inference Server \u00e2\u0080\u0094 Architectural Patterns & Bottlenecks  ### 1. Architectural Patterns  **OpenAI-Compatible API Facade** The server exposes an OpenAI-compatible endpoin"
+  },
+  "prompt_16k": {
+    "prompt_tokens": 17235,
+    "completion_tokens": 128,
+    "ttft_s": 4.286,
+    "wall_s": 4.966,
+    "http_prompt_tps": 4020.9,
+    "http_decode_tps": 186.81,
+    "preview": "# Strata Server: Architectural Patterns & Bottlenecks  ## 1. Core Architecture  **Single-model, single-process design.** One server instance serves exactly one loaded model. The `model` field in reque"
+  },
+  "prompt_32k": {
+    "prompt_tokens": 32768,
+    "completion_tokens": 512,
+    "ttft_s": 7.895,
+    "wall_s": 10.888,
+    "http_prompt_tps": 4150.7,
+    "http_decode_tps": 170.71,
+    "preview": "# Technical Architecture Review: Strata Inference Engine  ## 1. GPU Kernel Execution and Tensor-Core Utilization  The Strata engine's GPU execution model is built around a layered kernel dispatch syst"
+  },
+  "hw_after": {
+    "vram_mib": 31046.0,
+    "power_w": 70.57,
+    "sm_mhz": 1380.0,
+    "temp_c": 61.0,
+    "ram_used_mib": 18515,
+    "ram_avail_mib": 45711
+  },
+  "log_summary": {
+    "expert_slots": 10240,
+    "expert_cache_gib": 19.92,
+    "vram_free_loaded_mib": 1624,
+    "engine_reqs": [
+      {
+        "prompt_tok": 68,
+        "read_tok": 68,
+        "prompt_ms": 207,
+        "prompt_tps": 329.0,
+        "gen_tok": 128,
+        "gen_ms": 808,
+        "gen_tps": 158.4,
+        "draft_acc": 50,
+        "draft_tot": 83
+      },
+      {
+        "prompt_tok": 4413,
+        "read_tok": 4413,
+        "prompt_ms": 1114,
+        "prompt_tps": 3961.7,
+        "gen_tok": 128,
+        "gen_ms": 726,
+        "gen_tps": 176.3,
+        "draft_acc": 65,
+        "draft_tot": 88
+      },
+      {
+        "prompt_tok": 17235,
+        "read_tok": 17235,
+        "prompt_ms": 4230,
+        "prompt_tps": 4074.4,
+        "gen_tok": 128,
+        "gen_ms": 711,
+        "gen_tps": 179.9,
+        "draft_acc": 65,
+        "draft_tot": 77
+      },
+      {
+        "prompt_tok": 32768,
+        "read_tok": 32768,
+        "prompt_ms": 7829,
+        "prompt_tps": 4185.4,
+        "gen_tok": 512,
+        "gen_ms": 3024,
+        "gen_tps": 169.3,
+        "draft_acc": 251,
+        "draft_tot": 333
+      }
+    ],
+    "prefill_timing": [
+      "strata prefill timing: 4408 tokens, GPU timeline 1067 ms, wall 1074 ms, host staging 0 ms: embed+steps 1 (0.1%) hc read 1 (0.1%) gdn 90 (8.5%) qsa proj 34 (3.2%) qsa indexer 0 (0.0%) qsa select 16 (1.5%) qsa attn 114 (10.7%) router+shared 26 (2.4%) host grouping 10 (0.9%) gather 15 (1.4%) dequant 1 (0.1%) gemm gate/up 287 (26.9%) gemm down 194 (18.2%) combine 16 (1.5%) ple 6 (0.5%) gdn conv+gates 10 (1.0%) gdn recurrence 57 (5.4%) gdn out proj 28 (2.6%) hc write 51 (4.8%) hc read: down+silu 27 (2.5%) hc read: up 30 (2.8%) hc read: inject 11 (1.1%) hc read: mix 31 (2.9%) qsa: indexer gemms 3 (0.3%) qsa: norm/rope/kv append/q prep 5 (0.5%)",
+      "strata prefill timing: host: chunk setup (PLE rows, the expert stream plan) 0 ms, waiting for each chunk 14 ms, after each chunk (the draft layer, progress) 7 ms, PLE 12 ms",
+      "strata prefill timing: 17230 tokens, GPU timeline 4179 ms, wall 4181 ms, host staging 0 ms: embed+steps 17 (0.4%) hc read 4 (0.1%) gdn 346 (8.3%) qsa proj 141 (3.4%) qsa indexer 1 (0.0%) qsa select 120 (2.9%) qsa attn 545 (13.0%) router+shared 127 (3.0%) host grouping 33 (0.8%) gather 57 (1.4%) dequant 4 (0.1%) gemm gate/up 1015 (24.3%) gemm down 699 (16.7%) combine 62 (1.5%) ple 20 (0.5%) gdn conv+gates 40 (0.9%) gdn recurrence 223 (5.3%) gdn out proj 120 (2.9%) hc write 196 (4.7%) hc read: down+silu 89 (2.1%) hc read: up 114 (2.7%) hc read: inject 52 (1.2%) hc read: mix 121 (2.9%) qsa: indexer gemms 14 (0.3%) qsa: norm/rope/kv append/q prep 20 (0.5%)",
+      "strata prefill timing: host: chunk setup (PLE rows, the expert stream plan) 0 ms, waiting for each chunk 49 ms, after each chunk (the draft layer, progress) 14 ms, PLE 13 ms",
+      "strata prefill timing: 32763 tokens, GPU timeline 7697 ms, wall 7704 ms, host staging 0 ms: embed+steps 13 (0.2%) hc read 7 (0.1%) gdn 648 (8.4%) qsa proj 263 (3.4%) qsa indexer 1 (0.0%) qsa select 320 (4.2%) qsa attn 1074 (13.9%) router+shared 232 (3.0%) host grouping 54 (0.7%) gather 102 (1.3%) dequant 5 (0.1%) gemm gate/up 1762 (22.9%) gemm down 1215 (15.8%) combine 117 (1.5%) ple 38 (0.5%) gdn conv+gates 74 (1.0%) gdn recurrence 422 (5.5%) gdn out proj 226 (2.9%) hc write 366 (4.8%) hc read: down+silu 162 (2.1%) hc read: up 210 (2.7%) hc read: inject 94 (1.2%) hc read: mix 229 (3.0%) qsa: indexer gemms 25 (0.3%) qsa: norm/rope/kv append/q prep 39 (0.5%)",
+      "strata prefill timing: host: chunk setup (PLE rows, the expert stream plan) 1 ms, waiting for each chunk 87 ms, after each chunk (the draft layer, progress) 13 ms, PLE 13 ms"
+    ],
+    "decode_timing": [
+      "strata decode timing: 78 windows, avg T 2.06, 1.64 tokens/window, 10.36 ms/window = adapt wait 0.00 + verify 9.44 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.30) + commit/emit 0.02 + draft 0.91 + adapt join 0.00 + other 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; 0.0 swaps/window",
+      "strata decode timing: 63 windows, avg T 2.40, 2.03 tokens/window, 11.52 ms/window = adapt wait 0.00 + verify 10.45 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.31) + commit/emit 0.02 + draft 1.05 + adapt join 0.00 + other 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; 0.0 swaps/window",
+      "strata decode timing: 63 windows, avg T 2.22, 2.03 tokens/window, 11.29 ms/window = adapt wait 0.00 + verify 10.26 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.30) + commit/emit 0.02 + draft 1.01 + adapt join 0.00 + other 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; 0.0 swaps/window",
+      "strata decode timing: 261 windows, avg T 2.28, 1.96 tokens/window, 11.59 ms/window = adapt wait 0.00 + verify 10.57 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.31) + commit/emit 0.02 + draft 1.00 + adapt join 0.00 + other 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; 0.0 swaps/window"
+    ]
+  }
+}

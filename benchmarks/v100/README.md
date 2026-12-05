@@ -1,0 +1,132 @@
+# Strata-V100 — Tesla V100 32GB (`sm_70`) Optimizations & Benchmarks
+
+This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) adds custom **NVIDIA Volta (`sm_70`)** CUDA kernel/prefill optimizations and integrates the active **Qwen4-35B-A3B DFlash2** pull requests (**PR `#7927`** and **PR `#7929`**), along with reproducible Tesla V100 32GB benchmarks and live-workload profiling data.
+
+---
+
+## Test Hardware
+
+| Component | Spec |
+|---|---|
+| **GPU** | NVIDIA Tesla V100-SXM2-32GB (`Tesla PG500-216`, Volta `sm_70`, 32,768 MiB HBM2, 250 W TDP, locked 1,380 MHz) |
+| **CUDA / Compiler** | CUDA 12.9.86 (`nvcc`, `-DCMAKE_CUDA_ARCHITECTURES=70`), GCC 14.2.0 |
+| **Host CPU / RAM** | 6 physical cores / 10 logical processors (AVX2), 64 GiB DDR4 RAM, PCIe Gen3 x16 (`13.1 GB/s` H2D) |
+| **Target Model** | `Qwen4-35B-A3B-UD-Q4_K_XL` (`q4_lite`, 40-layer trunk + RAM PLE + 100% VRAM `10,240/10,240` experts + `256K int8` KV) |
+| **Vision** | `mmproj-Qwen4-35B-A3B-BF16.gguf` (`qwen3vl_merger`, 27L, GPU-resident via `strata-vision`, `951 MiB` model / `~1.37 GiB` total) |
+| **Drafter** | `RadixArk/Qwen4-35B-A3B-Dflash2` packed to `Q4_0` (`213 MiB` pack, `301 MiB` total VRAM incl. `40K` draft head) |
+
+---
+
+## What's Added on Top of Upstream `v0.2.27`
+
+1. **Custom Volta (`sm_70`) CUDA Kernels & Prefill Optimizations (15 files):**
+   - **Volta FP16 Tensor Core (`wmma::mma_sync`) GDN & QSA prefill kernels** (`gdn_tc_v70.cuh`, `qsa_prompt_attn.cu`, `gemm.cu`, `kernels.cu`, `prefill.cpp`): `m8n8k4` split-K attention + `STRATA_PF_WMMA` / `STRATA_PF_WMMA2` + `STRATA_GDN_TC_V70` → **~4,000–4,210 tok/s** prompt prefill at 4K–32K context.
+   - **Round-5b Volta Decode Optimizations:**
+     - Fused `gr_mid_q8` prologue + full 32-column `q8_1` group in `gr_up_q8_sp_q32_dp4a_kernel` / `gr_down_q8_sp16_dp4a_kernel` (`fused_gr.cu`): eliminates ~20K launches and all `__threadfence`/`atomicAdd` (`-15% to -24%` on hyper-connection `mid+up`, `STACK: 0`).
+     - Volta `m8n8k4` split-K attention for `n_q == 1` (`qsa_prompt_attn.cu`, `1.7–2.4×` faster single-token dense attention).
+     - `native_small_mmvq_kernel` `SmallK <=` path (`native_mmvq.cu`, `-16.8%` on `Q4_0` small projections) and `q8_sm60.cuh` `NCOLS <= 2` int32 block-pair (`-3.6%` at `T=2`).
+     - Fast CUDA top-10 router (`router_top10.cu`), `Q8_0` in-place dense packing (`native_dense.cpp`, `+0 MiB` VRAM), compact/streamed PLE (`expert_source.cpp`), and auxiliary CPU pinning (`aux_cpus.hpp`).
+2. **Qwen4-35B-A3B CUDA DFlash2 Integration:**
+   - **PR `#7927`** (`ferstar`, integrating `#7797` by `@li-yifei` and `#7810` by `@Noir-Lime`): generalized Qwen4 `q4_lite` DFlash2 CUDA kernels, causal block attention (`STRATA_DF2_ATTN_MODE`), unified CUDA prefill `block-input` tap capture, and `serve` gating.
+   - **PR `#7929`** (`ferstar`): clears deferred tap span on `copy_state_from()` and `reset()`.
+
+---
+
+## Headline Benchmark Results (Tesla V100 32GB)
+
+### 1. Same-Binary A/B: No-Spec vs Native MTP vs DFlash2 (`v0.2.27` `sm_70`)
+All arms run on the exact same `v0.2.27` `sm_70` binary with **`10,240/10,240` experts 100% VRAM resident** (zero-doorbell CUDA graph), **`256K int8` KV**, `--prefill 8192`, `temperature=0.0`, thinking off. Raw JSON data in [`results/qwen4_v0227_dflash2_vs_mtp.json`](results/qwen4_v0227_dflash2_vs_mtp.json) and [`results/qwen4_v0227_dflash2_q4_sweep.json`](results/qwen4_v0227_dflash2_q4_sweep.json).
+
+| Arm | VRAM Used (MiB) | Chat 256 (tok/s) | Code 512 (tok/s) | 4K Ctx (tok/s) | 16K Ctx (tok/s) | 32K Ctx (tok/s) | Weighted (tok/s) | vs MTP |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `nospec` (`--spec 2 --lookup-max-t 0`) | 29,898 | 123.6 | 134.5 | 118.2 | 123.9 | 126.7 | **126.7** | -28.0% |
+| `mtp_s4` (native `blk.40` `Q5_K`, `--spec 4`, `40K` EN) | 30,944 | 163.3 | 200.9 | 170.9 | 170.6 | 166.2 | **175.8** | baseline |
+| `df2_q8_s6_c35` (`Q8_0`, `--spec 6 --draft-conf 0.35`, `40K` EN) | 30,676 | 166.9 | 232.7 | 164.5 | 173.4 | **180.9** | **186.7** | +6.2% |
+| `df2_q8_s8_c35` (`Q8_0`, `--spec 8 --draft-conf 0.35`, `40K` EN) | 30,676 | 164.6 | 229.7 | 161.3 | 176.0 | 177.5 | **184.6** | +5.0% |
+| `df2_q8_s8_native` (`Q8_0`, `--spec 8`, full `248K` native head) | 30,616 | 151.2 | 240.2 | 165.1 | 157.0 | 175.4 | **180.5** | +2.7% |
+| `df2_q4_s8_dvall` (`Q4_0`, `--spec 8 --draft-conf 0.35`, `106K` multi) | 30,482 | 162.6 | 236.4 | 166.2 | 177.1 | 172.7 | **184.9** | +5.2% |
+| `df2_q4_s8_c50` (`Q4_0`, `--spec 8 --draft-conf 0.50`, `40K` EN) | 30,374 | 164.4 | **242.5** | 162.5 | 182.6 | 168.4 | **185.0** | +5.2% |
+| **`df2_q4_s8_c35` (`Q4_0`, `--spec 8 --draft-conf 0.35`, `40K` EN)** | **30,374** | **166.9** | **241.6** | **170.7** | **182.0** | **177.8** | **189.9** | **+8.0%** |
+
+- **Parallel DFlash2 `Q4_0` drafting latency:** **`1.53–1.58 ms`** per window for up to 7–8 speculative tokens (vs `~3.0–3.5 ms` autoregressive MTP for 3 tokens), achieving **`4.13` tok/step** on the 512-token Python/CUDA code benchmark and **`4.62` tok/step (`255.1 tok/s` engine decode)** in live production code testing.
+- **Prompt prefill (same run):** **`3,922 tok/s`** @ 4K, **`4,080 tok/s`** @ 16K, **`4,203 tok/s`** @ 32K.
+- **VRAM savings:** DFlash2 `Q4_0` uses **`301 MiB`** total VRAM (`570 MiB` less than MTP), allowing **`10,240/10,240` experts (100% VRAM) + `256K int8` KV + `DFlash2 Q4_0` + GPU `strata-vision` simultaneously** with **`1,961 MiB` free VRAM** (`30,534 / 32,768 MiB` used with `--prefill 4096`).
+
+### 2. Live 64-Request Agentic + Vision Session Profiling (up to 106K Context)
+Captured over a real coding + screenshot session (`58 → 106,015` context tokens, `98.41%` KV reuse, `66,672` generated tokens) in [`results/qwen4_live_106k_workload_profile.json`](results/qwen4_live_106k_workload_profile.json):
+- Diagnosed why `--expert-cache auto` + `--vram-elastic` + `--prefill 8192` under-allocated experts (`8,577 / 10,240`) and disabled the zero-doorbell CUDA graph (`cpu_workers` pegged at `90–99%`, `19K IRQ/s`, decode capped at `136 tok/s` weighted).
+- Fixing this with `--expert-cache 10240 --prefill 4096` + `vram_elastic=false` + `DFlash2 Q4_0` cut verify-window latencies by **-33% to -48%** (`14/16/21/23/33 ms` → **`9/10/12/13/22 ms`** for `T=1/2/3/4/8`), dropped CPU expert work to `0.00 ms`, and lifted live code decode to **`255.1 tok/s`** while keeping GPU vision warm (`0.20 s` image turns) and **`1,961 MiB`** VRAM free.
+
+---
+
+## Build & Run on Tesla V100 (`sm_70`)
+
+### Build (`q4_lite` for Qwen4-35B-A3B)
+```bash
+cmake -S engine -B build-sm70-q4lite \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES=70 \
+  -DSTRATA_ENABLE_CUDA=ON \
+  -DSTRATA_GEOMETRY=q4_lite \
+  -DSTRATA_PORTABLE=OFF \
+  -DSTRATA_EXPERIMENTAL_SM60=ON \
+  -DSTRATA_NATIVE_EXPERTS=ON \
+  -DSTRATA_Q6K_EXPERTS=ON
+
+cmake --build build-sm70-q4lite -j$(nproc) --target strata
+```
+
+### Pack Qwen4-35B-A3B DFlash2 (`Q4_0` + `Q4_0` Selector)
+Download `model.safetensors` and `config.json` from [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2), then run:
+```bash
+python3 terminal/tools/dflash2_pack.py \
+  model.safetensors config.json qwen4-35b-a3b-dflash2.q4_0-selq4.pack \
+  --q4_0 --q4_0-selector
+```
+
+### Recommended Runtime Flags (`1 × 256K int8 KV`, 100% VRAM + GPU Vision)
+```bash
+# Key Volta sm_70 environment variables
+export STRATA_NO_ARENA_THP=1
+export STRATA_SM70_TABLE=1
+export STRATA_OWNED_PRICE=exact
+export STRATA_ADAPT_OVERLAP_RESIDENT=1
+export STRATA_PF_WMMA=1 STRATA_PF_WMMA2=1
+export STRATA_GDN_TC_V70=1 STRATA_GDN_SPLIT=1 STRATA_GDN_REC_WARP=2 STRATA_GDN_CONVL2=2
+export STRATA_QSA_PF_F16Q=1 STRATA_QSA_SPLIT_ATTN=1
+export STRATA_CUDA_ROUTER_FAST=1 STRATA_MMVQ_IL_PF=1 STRATA_Q8_INPLACE=1
+export STRATA_Q8_SM60_BPS=8 STRATA_ATTN_MERGE_V2=1 STRATA_SELECT_SIMT=2
+export STRATA_HC_Q8=1 STRATA_HC_Q8_SP=1
+export STRATA_PLE_COMPACT=1 STRATA_PLE_COPY_STREAM=1
+export STRATA_QFUSE=1 STRATA_FUSE_WAIT=1 STRATA_DEQUANT_SIDE=1
+export STRATA_AUX_CPUS=auto
+
+# Core engine flags (use --prefill 8192 if running CPU vision or 131K context)
+./build-sm70-q4lite/strata --serve \
+  --pack <PACK_DIR> \
+  --native <TRUNK40_GGUF> --native-dense-gguf <TRUNK40_GGUF> --ple-gguf <SHARD2_GGUF> \
+  --expert-profile <PACK_DIR>/expert-profile.bin \
+  --expert-cache 10240 --prefill 4096 --max-context 262144 --kv int8 \
+  --vision --draft dflash2 --draft-model qwen4-35b-a3b-dflash2.q4_0-selq4.pack \
+  --draft-tap block-input --draft-fallback none \
+  --mtp-draft-vocab draft_vocab_en.bin --spec 8 --draft-conf 0.35 \
+  --lookup-max-t 8 --resident-experts --no-prefill-borrow --ple-io ram --vram-reserve-mib 700
+```
+
+---
+
+## Full Report & Raw Benchmark Data
+
+- **[Full V100 Performance & Profiling Report](v100_strata_performance_report.md)** — complete kernel-level `nsys`/`ncu` profiling history across `v0.2.15 → v0.2.27` for both `Qwen3.8-Flash-Next IQ3_S` and `Qwen4-35B-A3B UD-Q4_K_XL`.
+- **[`results/qwen4_v0227_dflash2_vs_mtp.json`](results/qwen4_v0227_dflash2_vs_mtp.json)** — 6-arm `v0.2.27` No-Spec vs MTP vs DFlash2 (`Q8_0`/`Q4_0`/`native`) benchmark.
+- **[`results/qwen4_v0227_dflash2_q4_sweep.json`](results/qwen4_v0227_dflash2_q4_sweep.json)** — `DFlash2 Q4_0` `--spec`, `--draft-conf`, and vocab sweep (`40K` EN vs `106K` multilingual).
+- **[`results/qwen4_live_106k_workload_profile.json`](results/qwen4_live_106k_workload_profile.json)** — 64-request real-workload + 2-second hardware telemetry summary.
+- **[`results/qwen4_v0226_r5b_mtp_hcq8.json`](results/qwen4_v0226_r5b_mtp_hcq8.json)** & **[`results/qwen4_v0226_r5b_mtp_bf16hc.json`](results/qwen4_v0226_r5b_mtp_bf16hc.json)** — `HC_Q8=1` vs pure BF16 hyper-connection comparison.
+
+---
+
+## Credits
+
+- Upstream engine: [Niko1221/Strata](https://github.com/Niko1221/Strata) and contributors.
+- Qwen4-35B-A3B DFlash2 CUDA & prefill tap support: `@ferstar` (PR `#7927`, `#7929`), `@li-yifei` (PR `#7797`), `@Noir-Lime` (PR `#7810`, `#7949`).
+- Qwen4-35B-A3B DFlash2 draft weights: [`RadixArk/Qwen4-35B-A3B-Dflash2`](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2).
