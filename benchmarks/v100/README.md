@@ -26,6 +26,12 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) a
      - Volta `m8n8k4` split-K attention for `n_q == 1` (`qsa_prompt_attn.cu`, `1.7–2.4×` faster single-token dense attention).
      - `native_small_mmvq_kernel` `SmallK <=` path (`native_mmvq.cu`, `-16.8%` on `Q4_0` small projections) and `q8_sm60.cuh` `NCOLS <= 2` int32 block-pair (`-3.6%` at `T=2`).
      - Fast CUDA top-10 router (`router_top10.cu`), `Q8_0` in-place dense packing (`native_dense.cpp`, `+0 MiB` VRAM), compact/streamed PLE (`expert_source.cpp`), and auxiliary CPU pinning (`aux_cpus.hpp`).
+   - **Round-6 Volta `HMMA.884` Decode & DFlash2 Optimizations (all `STACK:0 LOCAL:0`, ON by default on `sm_70`):**
+     - **Volta `HMMA.884` DFlash2 Causal SWA** (`dflash2.cu`, `attn_part_v70_hmma_kernel`): `m8n8k4.row.col` (`Q@K^T`) + in-register FP32 online softmax + `m8n8k4.row.row` (`P@V`, zero V-transpose, zero `Sc` SMEM) → **`2.22×` faster** (`77.7 → 35.0 µs`, draft `2.00 → 1.45 ms/rnd`).
+     - **Volta `HMMA.884` Split-Planar Q8 Hyper-Connections (`T=3..8`)** (`fused_gr.cu`, `gr_down_q8_sp_v70_hmma_kernel` + `gr_up_q8_sp_v70_hmma_kernel`): zero T-padding waste, branchless `0x6400` `int8→FP16`, exact power-of-2 activation scaling, zero-barrier prologues → **`1.70×–2.27×` faster at `T=8`** (`43.6 / 58.1 → 25.6 µs`).
+     - **Volta `HMMA.884` `Q6_K` GEMM (`T=5..8`)** (`native_mmvq.cu`, `q6k_v70_hmma_kernel`): coalesced warp-per-row loader + `0x6400` `u6→FP16` → **`1.69×` faster at `T=8`** (`248K` LM head `1,553.7 → 917.9 µs`; `40K` DFlash2 head `T=7`: `222.6 → 165.0 µs`).
+     - **QSA `G=8` Zero-Waste `HMMA`** (`qsa_prompt_attn.cu`, `kRB = (G <= 8 ? 1 : 2)`): eliminates 50% zero-padded `HMMA` & softmax ops on Qwen4 (`52.4 → 48.75 µs` at `n_q=8`).
+     - **`q8sm60` `even_lane` (`NCOLS <= 5`) + `kernel_k2048` (`K >= 4096, NCOLS >= 6`)** (`q8_sm60.cuh`): **`1.30×` faster** on `K=4096, N=2048` (`30.57 → 23.51 µs` at `T=8`).
 2. **Qwen4-35B-A3B CUDA DFlash2 Integration:**
    - **PR `#7927`** (`ferstar`, integrating `#7797` by `@li-yifei` and `#7810` by `@Noir-Lime`): generalized Qwen4 `q4_lite` DFlash2 CUDA kernels, causal block attention (`STRATA_DF2_ATTN_MODE`), unified CUDA prefill `block-input` tap capture, and `serve` gating.
    - **PR `#7929`** (`ferstar`): clears deferred tap span on `copy_state_from()` and `reset()`.
@@ -34,7 +40,19 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) a
 
 ## Headline Benchmark Results (Tesla V100 32GB)
 
-### 1. Same-Binary A/B: No-Spec vs Native MTP vs DFlash2 (`v0.2.27` `sm_70`)
+### 1. Round-6 Volta `HMMA.884` End-to-End A/B (`v0.2.27` `sm_70`, Reddit Prompt Suite)
+Same binary (`10,240/10,240` experts 100% VRAM, `256K int8` KV, `DFlash2 Q4_0`, `--spec 8`, `temperature=0.0`). Raw JSON in [`results/qwen4_v0227_r6_hmma_ab.json`](results/qwen4_v0227_r6_hmma_ab.json):
+
+| Arm | `prose` | `full-swa` | `reasoning` | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | Verify Window (`T=1..8 ms`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `r6_off_c35` *(Round-6 OFF, 40K EN, conf 0.35)* | 147.9 | 141.2 | 222.5 | 259.2 | 135.9 | 149.8 | **176.1** | `9 10 12 13 15 17 20 22` |
+| **`r6_on_c35` *(Round-6 ON, 40K EN, conf 0.35)*** | **147.9** | 138.1 | **242.4** | **307.9** | **141.8** | **158.3** | **189.4 (+7.6%)** | **`8 9 11 12 13 14 16 17`** |
+| `r6_on_c25` *(Round-6 ON, 40K EN, conf 0.25)* | 146.6 | **146.6** | 202.9 | 293.8 | 133.3 | **168.9** | 182.0 | `8 9 11 12 13 14 16 17` |
+| **`r6_on_c35_nat` *(Round-6 ON, 248K native head)*** | 142.0 | 137.4 | 207.4 | **363.0** | **147.2** | 142.6 | **189.9 (+7.9%)** | `9 10 11 12 14 15 17 18` |
+
+- **Live production verification** (`strata` + GPU vision warm, `1,961 MiB` free VRAM): **`184.3 tok/s`** text, **`323.3 tok/s`** code, **`0.19 s`** GPU vision.
+
+### 2. Same-Binary A/B: No-Spec vs Native MTP vs DFlash2 (`v0.2.27` `sm_70`)
 All arms run on the exact same `v0.2.27` `sm_70` binary with **`10,240/10,240` experts 100% VRAM resident** (zero-doorbell CUDA graph), **`256K int8` KV**, `--prefill 8192`, `temperature=0.0`, thinking off. Raw JSON data in [`results/qwen4_v0227_dflash2_vs_mtp.json`](results/qwen4_v0227_dflash2_vs_mtp.json) and [`results/qwen4_v0227_dflash2_q4_sweep.json`](results/qwen4_v0227_dflash2_q4_sweep.json).
 
 | Arm | VRAM Used (MiB) | Chat 256 (tok/s) | Code 512 (tok/s) | 4K Ctx (tok/s) | 16K Ctx (tok/s) | 32K Ctx (tok/s) | Weighted (tok/s) | vs MTP |
@@ -118,6 +136,7 @@ export STRATA_AUX_CPUS=auto
 ## Full Report & Raw Benchmark Data
 
 - **[Full V100 Performance & Profiling Report](v100_strata_performance_report.md)** — complete kernel-level `nsys`/`ncu` profiling history across `v0.2.15 → v0.2.27` for both `Qwen3.8-Flash-Next IQ3_S` and `Qwen4-35B-A3B UD-Q4_K_XL`.
+- **[`results/qwen4_v0227_r6_hmma_ab.json`](results/qwen4_v0227_r6_hmma_ab.json)** — 7-arm Round-6 Volta `HMMA.884` A/B + `--draft-conf` & `248K` native head sweep across `prose`, `full-swa`, `reasoning`, `code-edit`, `8k`, and `60k`.
 - **[`results/qwen4_v0227_dflash2_vs_mtp.json`](results/qwen4_v0227_dflash2_vs_mtp.json)** — 6-arm `v0.2.27` No-Spec vs MTP vs DFlash2 (`Q8_0`/`Q4_0`/`native`) benchmark.
 - **[`results/qwen4_v0227_dflash2_q4_sweep.json`](results/qwen4_v0227_dflash2_q4_sweep.json)** — `DFlash2 Q4_0` `--spec`, `--draft-conf`, and vocab sweep (`40K` EN vs `106K` multilingual).
 - **[`results/qwen4_live_106k_workload_profile.json`](results/qwen4_live_106k_workload_profile.json)** — 64-request real-workload + 2-second hardware telemetry summary.

@@ -1572,9 +1572,10 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_v70_kernel(const float* _
     }
     if (t < 16) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
 
-    float acc[2][2][8];
+    constexpr int kRB = (G <= 8) ? 1 : 2;
+    float acc[kRB][2][8];
 #pragma unroll
-    for (int rb = 0; rb < 2; ++rb)
+    for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
         for (int nt = 0; nt < 2; ++nt)
 #pragma unroll
@@ -1940,9 +1941,10 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
     }
     if (t < 16) { S.mrow[t] = -INFINITY; S.lsum[t] = 0.0f; }
 
-    float acc[2][2][8];
+    constexpr int kRB = (G <= 8) ? 1 : 2;
+    float acc[kRB][2][8];
 #pragma unroll
-    for (int rb = 0; rb < 2; ++rb)
+    for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
         for (int nt = 0; nt < 2; ++nt)
 #pragma unroll
@@ -1993,9 +1995,9 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
         __syncthreads();
         // Q.K (reads ks_u.k, writes pv_u.part)
         {
-            float tg[2][8];
+            float tg[kRB][8];
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb)
+            for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
                 for (int i = 0; i < 8; ++i) tg[rb][i] = 0.0f;
             const int cell_b = qp * 8 + jj;
@@ -2006,14 +2008,14 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
                 const uint32_t b0 = i8x2_to_h2(raw & 0xffffu);
                 const uint32_t b1 = i8x2_to_h2(raw >> 16);
 #pragma unroll
-                for (int rb = 0; rb < 2; ++rb) {
+                for (int rb = 0; rb < kRB; ++rb) {
                     const uint2 ah = *reinterpret_cast<const uint2*>(&S.qh[rb * 8 + jj][d0]);
                     mma884(tg[rb], ah.x, ah.y, b0, b1);
                 }
             }
             __syncthreads(); // ks_u.k is dead; safe for softmax to overwrite ks_u.s after pv_u.part is written
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb)
+            for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
                 for (int i = 0; i < 8; ++i) {
                     const int row = rb * 8 + crow + 2 * ((i >> 1) & 1);
@@ -2081,9 +2083,9 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
 #pragma unroll
             for (int o = 16; o > 0; o >>= 1) vmax = fmaxf(vmax, __shfl_xor_sync(0xffffffffu, vmax, o));
             const float vup = vmax > 0.0f ? 16384.0f / vmax : 0.0f, vdown = vmax * (1.0f / 16384.0f);
-            float tmp[2][2][8];
+            float tmp[kRB][2][8];
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb)
+            for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
                 for (int nt = 0; nt < 2; ++nt)
 #pragma unroll
@@ -2094,9 +2096,9 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
                 float w[4];
 #pragma unroll
                 for (int e = 0; e < 4; ++e) w[e] = S.vs[cc0 + e][warp] * vup;
-                uint2 ah[2];
+                uint2 ah[kRB];
 #pragma unroll
-                for (int rb = 0; rb < 2; ++rb) {
+                for (int rb = 0; rb < kRB; ++rb) {
                     const float4 pv = *reinterpret_cast<const float4*>(&S.ks_u.s[rb * 8 + jj][cc0]);
                     ah[rb].x = pack_h2(pv.x * w[0], pv.y * w[1]);
                     ah[rb].y = pack_h2(pv.z * w[2], pv.w * w[3]);
@@ -2109,11 +2111,11 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
                     const uint32_t b0 = i8x2_to_h2(x0);
                     const uint32_t b1 = i8x2_to_h2(x1);
 #pragma unroll
-                    for (int rb = 0; rb < 2; ++rb) mma884(tmp[rb][nt], ah[rb].x, ah[rb].y, b0, b1);
+                    for (int rb = 0; rb < kRB; ++rb) mma884(tmp[rb][nt], ah[rb].x, ah[rb].y, b0, b1);
                 }
             }
 #pragma unroll
-            for (int rb = 0; rb < 2; ++rb) {
+            for (int rb = 0; rb < kRB; ++rb) {
                 float a_[2];
                 a_[0] = S.alpha[rb * 8 + crow];
                 a_[1] = S.alpha[rb * 8 + crow + 2];
@@ -2137,7 +2139,7 @@ __global__ void __launch_bounds__(THREADS, 3) prompt_attn_v70_f16q_kernel(const 
     }
     __syncthreads();
 #pragma unroll
-    for (int rb = 0; rb < 2; ++rb)
+    for (int rb = 0; rb < kRB; ++rb)
 #pragma unroll
         for (int h = 0; h < 2; ++h) {
             const int row = rb * 8 + crow + 2 * h;

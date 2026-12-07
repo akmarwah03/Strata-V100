@@ -73,6 +73,7 @@ __global__ void kernel(const int8_t* __restrict__ qs, const half* __restrict__ d
     const int rloc = int(threadIdx.x) / TPR;
     const int nch = n_in / 16;                                                   // 16-byte chunks, two per block
     const int groups = (n_out + RPB - 1) / RPB;
+    const bool even_lane = (lane & 1) == 0;
     for (int g = int(blockIdx.x); g < groups; g += int(gridDim.x)) {
         const int row = g * RPB + rloc;
         float acc[NCOLS];
@@ -81,8 +82,7 @@ __global__ void kernel(const int8_t* __restrict__ qs, const half* __restrict__ d
         if (row < n_out) {
             const int4* w = reinterpret_cast<const int4*>(qs + std::size_t(row) * n_in);
             const half* d = dpl + std::size_t(row) * nb;
-            if constexpr (NCOLS <= 2) {
-                const bool even_lane = (lane & 1) == 0;
+            if constexpr (NCOLS <= 5) {
                 for (int c = lane; c < nch; c += TPR) {
                     const int4 wv = __ldg(w + c);
                     const float dw = even_lane ? __half2float(__ldg(d + (c >> 1))) : 0.0f;
@@ -119,7 +119,7 @@ __global__ void kernel(const int8_t* __restrict__ qs, const half* __restrict__ d
         for (int j = 0; j < NCOLS; ++j) {                                       // every lane takes part, row or not
             float v = acc[j];
 #pragma unroll
-            for (int o = TPR / 2; o >= (NCOLS <= 2 ? 2 : 1); o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, TPR);
+            for (int o = TPR / 2; o >= (NCOLS <= 5 ? 2 : 1); o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, TPR);
             if (lane == 0 && row < n_out) y[std::size_t(j) * n_out + row] = v;
         }
     }
@@ -219,10 +219,108 @@ bool launch_cols(const int8_t* qs, const half* d, const Q81Block* x, float* y, i
     else return launch_one<NCOLS, 8>(qs, d, x, y, n_in, n_out, s);
 }
 
-// false: a shape this kernel does not take (the caller runs its usual kernel)
+// Tiled-K variant for wide K (n_in >= 4096) at high NCOLS (6..8): keeps SMEM at <= 18 KB (4-5 CTAs/SM on V100
+// instead of 2 CTAs/SM at 36.9 KB), doubling occupancy on attn_output / ssm_out (K=4096, N=2048).
+template<int NCOLS>
+__launch_bounds__(THREADS, 4)
+__global__ void kernel_k2048(const int8_t* __restrict__ qs, const half* __restrict__ dpl, const Q81Block* __restrict__ x,
+                             float* __restrict__ y, int n_in, int n_out) {
+    constexpr int K_TILE = 2048;
+    constexpr int NB_TILE = K_TILE / 32;
+    constexpr int NCH_TILE = K_TILE / 16;
+    constexpr int TPR = 32;
+    constexpr int RPB = THREADS / TPR;   // 8 rows per block
+    extern __shared__ int4 q8sm60_smem[];
+    int8_t* sx = reinterpret_cast<int8_t*>(q8sm60_smem);
+    float* sd = reinterpret_cast<float*>(sx + std::size_t(NCOLS) * K_TILE);
+
+    const int nb_full = n_in / 32;
+    const int lane = int(threadIdx.x) & 31;
+    const int rloc = int(threadIdx.x) >> 5;
+    const bool even_lane = (lane & 1) == 0;
+    const int row = int(blockIdx.x) * RPB + rloc;
+
+    float acc[NCOLS];
+#pragma unroll
+    for (int j = 0; j < NCOLS; ++j) acc[j] = 0.0f;
+
+    const int4* w_base = (row < n_out) ? reinterpret_cast<const int4*>(qs + std::size_t(row) * n_in) : nullptr;
+    const half* d_base = (row < n_out) ? (dpl + std::size_t(row) * nb_full) : nullptr;
+
+    for (int k0 = 0; k0 < n_in; k0 += K_TILE) {
+        const int b0 = k0 >> 5;
+        for (int b = int(threadIdx.x); b < NCOLS * NB_TILE; b += THREADS) {
+            const int col = b / NB_TILE;
+            const int lb = b - col * NB_TILE;
+            const Q81Block* xb = x + std::size_t(col) * nb_full + b0 + lb;
+            const int* src = reinterpret_cast<const int*>(xb->qs);
+            int* dst = reinterpret_cast<int*>(sx + std::size_t(b) * 32);
+#pragma unroll
+            for (int i = 0; i < 8; ++i) dst[i] = src[i];
+            sd[b] = __low2float(xb->ds);
+        }
+        __syncthreads();
+
+        if (row < n_out) {
+            const int4* w = w_base + (k0 >> 4);
+            const half* d = d_base + b0;
+#pragma unroll 4
+            for (int c = lane; c < NCH_TILE; c += TPR) {
+                const int4 wv = __ldg(w + c);
+                const float dw = even_lane ? __half2float(__ldg(d + (c >> 1))) : 0.0f;
+#pragma unroll
+                for (int j = 0; j < NCOLS; ++j) {
+                    const int4 xv = reinterpret_cast<const int4*>(sx + std::size_t(j) * K_TILE)[c];
+                    int s = STRATA_DP4A(wv.x, xv.x, 0);
+                    s = STRATA_DP4A(wv.y, xv.y, s);
+                    s = STRATA_DP4A(wv.z, xv.z, s);
+                    s = STRATA_DP4A(wv.w, xv.w, s);
+                    const int s_hi = __shfl_down_sync(0xffffffffu, s, 1, TPR);
+                    if (even_lane) {
+                        acc[j] = fmaf(dw * sd[j * NB_TILE + (c >> 1)], float(s + s_hi), acc[j]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (int j = 0; j < NCOLS; ++j) {
+        float v = acc[j];
+#pragma unroll
+        for (int o = 16; o >= 2; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o, 32);
+        if (lane == 0 && row < n_out) y[std::size_t(j) * n_out + row] = v;
+    }
+}
+
+template<int NCOLS>
+bool launch_k2048(const int8_t* qs, const half* d, const Q81Block* x, float* y, int n_in, int n_out, cudaStream_t s) {
+    static bool carve_done[64] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) == cudaSuccess && dev >= 0 && dev < 64 && !carve_done[dev]) {
+#if !defined(__HIPCC__)
+        (void) cudaFuncSetAttribute(kernel_k2048<NCOLS>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+        cudaGetLastError();
+#endif
+        carve_done[dev] = true;
+    }
+    const std::size_t smem = smem_bytes(NCOLS, 2048);
+    const unsigned grid = unsigned((n_out + 7) / 8);
+    kernel_k2048<NCOLS><<<grid, THREADS, smem, s>>>(qs, d, x, y, n_in, n_out);
+    return true;
+}
+
 inline bool launch(const int8_t* qs, const half* d, const Q81Block* x, float* y, int n_in, int n_out, int ncols,
                    cudaStream_t s) {
-    if (n_in % 32 != 0 || n_in < 128 || ncols < 1 || ncols > MAX_COLS || smem_bytes(ncols, n_in) > device_max_smem()) return false;
+    if (n_in % 32 != 0 || n_in < 128 || ncols < 1 || ncols > MAX_COLS) return false;
+    if (n_in >= 4096 && (n_in % 2048) == 0 && ncols >= 6) {
+        switch (ncols) {
+            case 6: return launch_k2048<6>(qs, d, x, y, n_in, n_out, s);
+            case 7: return launch_k2048<7>(qs, d, x, y, n_in, n_out, s);
+            default: return launch_k2048<8>(qs, d, x, y, n_in, n_out, s);
+        }
+    }
+    if (smem_bytes(ncols, n_in) > device_max_smem()) return false;
     switch (ncols) {
         case 1: return launch_cols<1>(qs, d, x, y, n_in, n_out, s);
         case 2: return launch_cols<2>(qs, d, x, y, n_in, n_out, s);

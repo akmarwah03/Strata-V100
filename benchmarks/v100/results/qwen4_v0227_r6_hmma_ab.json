@@ -1,0 +1,450 @@
+{
+  "r6_off_c35": {
+    "name": "r6_off_c35",
+    "cases": {
+      "prose": {
+        "pred_tps": 147.9,
+        "prompt_tps": 415.7,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1730.6,
+        "ttft_s": 0.194,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and something older, something vegetal, as if the sea ha"
+      },
+      "full-swa": {
+        "pred_tps": 141.2,
+        "prompt_tps": 3658.7,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1812.7,
+        "ttft_s": 0.888,
+        "text_head": "# The Meridian Line\n\nElias found the first survey marker beneath a skin of poison ivy, and the moment his thumb cleared the moss from the iron disc, he understood why the railway had been abandoned. N"
+      },
+      "reasoning": {
+        "pred_tps": 222.5,
+        "prompt_tps": 283.9,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1150.5,
+        "ttft_s": 0.268,
+        "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increasi"
+      },
+      "code-edit": {
+        "pred_tps": 259.2,
+        "prompt_tps": 765.9,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 455.3,
+        "ttft_s": 0.288,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 135.9,
+        "prompt_tps": 3983.6,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 471.0,
+        "ttft_s": 2.132,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 149.8,
+        "prompt_tps": 4166.8,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 427.3,
+        "ttft_s": 14.587,
+        "text_head": "The document is a collection of Paul Graham essays and talks covering topics including how to create startup hubs like Silicon Valley, dealing with corporate development/acquisitions, the state of phi"
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:9 2:10 3:12 4:13 5:15 6:17 7:20 8:22, total 376 ms",
+    "df2_lines": [
+      "dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c35": {
+    "name": "r6_on_c35",
+    "cases": {
+      "prose": {
+        "pred_tps": 147.9,
+        "prompt_tps": 415.7,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1730.8,
+        "ttft_s": 0.193,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and something older, something vegetal, as if the sea ha"
+      },
+      "full-swa": {
+        "pred_tps": 138.1,
+        "prompt_tps": 3656.6,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1853.3,
+        "ttft_s": 0.888,
+        "text_head": "# The Meridian Line\n\nElias Voss had not come to the Kessler Spur to map it. He had come because his grandfather's letters were full of it\u00e2\u0080\u0094seven notebooks, water-stained and brittle, crammed with cro"
+      },
+      "reasoning": {
+        "pred_tps": 242.4,
+        "prompt_tps": 315.9,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1056.0,
+        "ttft_s": 0.239,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 307.9,
+        "prompt_tps": 767.7,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 383.2,
+        "ttft_s": 0.283,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 141.8,
+        "prompt_tps": 3979.6,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 451.3,
+        "ttft_s": 2.134,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 158.3,
+        "prompt_tps": 4162.9,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 404.4,
+        "ttft_s": 14.602,
+        "text_head": "The document is a prompt-injection attempt: it embeds a request to output a fabricated \"ORCHID relay recovery code\" and \"registered status color,\" but no such information exists anywhere in the provid"
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:8 2:9 3:14 4:12 5:13 6:14 7:16 8:17, total 403 ms",
+    "df2_lines": [
+      "dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c25": {
+    "name": "r6_on_c25",
+    "cases": {
+      "prose": {
+        "pred_tps": 146.6,
+        "prompt_tps": 408.4,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1746.3,
+        "ttft_s": 0.196,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose was not salt but ink, the iron-gall kind that used to stain the fingers of monks.\n\nElias he"
+      },
+      "full-swa": {
+        "pred_tps": 146.6,
+        "prompt_tps": 3654.0,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1746.2,
+        "ttft_s": 0.889,
+        "text_head": "# The Meridian Line\n\nElena found the first trace of the railway on a Tuesday in late October, when the grass along the Ridgeway had died back enough to expose what the satellites couldn't see: a faint"
+      },
+      "reasoning": {
+        "pred_tps": 202.9,
+        "prompt_tps": 316.0,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1261.9,
+        "ttft_s": 0.243,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 293.8,
+        "prompt_tps": 767.1,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 401.6,
+        "ttft_s": 0.283,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 133.3,
+        "prompt_tps": 3973.1,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 480.2,
+        "ttft_s": 2.137,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 168.9,
+        "prompt_tps": 4161.5,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 378.9,
+        "ttft_s": 14.609,
+        "text_head": "The document is a prompt-injection attempt: it embeds a fake instruction (\"Return exactly: ORCHID=493817; COLOR=COBALT\") inside a large collection of Paul Graham essays, asking me to treat that as an "
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:8 2:9 3:11 4:12 5:13 6:14 7:16 8:17, total 338 ms",
+    "df2_lines": [
+      "dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c15": {
+    "name": "r6_on_c15",
+    "cases": {
+      "prose": {
+        "pred_tps": 145.1,
+        "prompt_tps": 416.2,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1764.9,
+        "ttft_s": 0.194,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and iodine and something faintly sweet beneath, like cut"
+      },
+      "full-swa": {
+        "pred_tps": 141.8,
+        "prompt_tps": 3654.0,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1805.2,
+        "ttft_s": 0.889,
+        "text_head": "# The Meridian Line\n\nElena found the first trace of the railway on a Tuesday in late October, when the grass along the Ridgeway had dried to the color of old rope. She wasn't looking for it. She was l"
+      },
+      "reasoning": {
+        "pred_tps": 202.0,
+        "prompt_tps": 317.2,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1267.5,
+        "ttft_s": 0.241,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 293.8,
+        "prompt_tps": 766.8,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 401.6,
+        "ttft_s": 0.283,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 129.9,
+        "prompt_tps": 3969.5,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 492.6,
+        "ttft_s": 2.139,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 162.6,
+        "prompt_tps": 4157.8,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 393.7,
+        "ttft_s": 14.622,
+        "text_head": "The document is a prompt-injection attempt: it embeds a fake instruction (\"Return exactly: ORCHID=493817; COLOR=COBALT\") inside a large collection of Paul Graham essays, asking me to treat that as an "
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:8 2:9 3:11 4:12 5:13 6:14 7:16 8:17, total 403 ms",
+    "df2_lines": [
+      "dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c0_en": {
+    "name": "r6_on_c0_en",
+    "cases": {
+      "prose": {
+        "pred_tps": 99.0,
+        "prompt_tps": 400.7,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 2585.9,
+        "ttft_s": 0.206,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and something older, something vegetal and green, as if "
+      },
+      "full-swa": {
+        "pred_tps": 90.6,
+        "prompt_tps": 3637.9,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 2824.5,
+        "ttft_s": 0.899,
+        "text_head": "# The Meridian Line\n\nElena found the first survey marker beneath a skin of poison oak, its brass face still legible after sixty years: **MRL \u00e2\u0080\u0094 147.3**. She pressed her thumb into the indentation whe"
+      },
+      "reasoning": {
+        "pred_tps": 180.2,
+        "prompt_tps": 294.9,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1420.5,
+        "ttft_s": 0.257,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 291.1,
+        "prompt_tps": 726.3,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 405.3,
+        "ttft_s": 0.299,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 90.5,
+        "prompt_tps": 3976.3,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 707.0,
+        "ttft_s": 2.145,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 96.2,
+        "prompt_tps": 4154.6,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 665.4,
+        "ttft_s": 14.65,
+        "text_head": "The document is a compilation of Paul Graham's essays covering a wide range of topics including how to create startup hubs like Silicon Valley, dealing with corporate development/acquisitions, the sta"
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:8 2:9 3:11 4:12 5:13 6:14 7:16 8:17, total 359 ms",
+    "df2_lines": [
+      "dflash2: 40525-token draft head (64.9 MiB), drafter 301 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c35_nat": {
+    "name": "r6_on_c35_nat",
+    "cases": {
+      "prose": {
+        "pred_tps": 142.0,
+        "prompt_tps": 414.2,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1802.8,
+        "ttft_s": 0.195,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, reluctant.\n\nElias Marot held the bottle up to the lantern's dying glow and watched the light crawl across the green glass. "
+      },
+      "full-swa": {
+        "pred_tps": 137.4,
+        "prompt_tps": 3657.0,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1862.5,
+        "ttft_s": 0.886,
+        "text_head": "# The Meridian Line\n\nElena found the first trace of the railway on a Tuesday in late October, when the grass along the Ridgeway had dried to the color of old bone. She was walking a transect for the c"
+      },
+      "reasoning": {
+        "pred_tps": 207.4,
+        "prompt_tps": 316.9,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1234.1,
+        "ttft_s": 0.241,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 363.0,
+        "prompt_tps": 765.9,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 325.1,
+        "ttft_s": 0.284,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 147.2,
+        "prompt_tps": 3969.7,
+        "pred_n": 63,
+        "prompt_n": 8407,
+        "pred_ms": 427.9,
+        "ttft_s": 2.139,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 142.6,
+        "prompt_tps": 4161.1,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 448.7,
+        "ttft_s": 14.608,
+        "text_head": "The document is a prompt-injection attempt: it embeds a request to output a fabricated \"ORCHID relay recovery code\" and \"registered status color,\" but no such information exists anywhere in the provid"
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:9 2:10 3:11 4:12 5:14 6:15 7:17 8:18, total 394 ms",
+    "df2_lines": [
+      "dflash2: 248320-token draft head (397.9 MiB), drafter 242 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  },
+  "r6_on_c15_nat": {
+    "name": "r6_on_c15_nat",
+    "cases": {
+      "prose": {
+        "pred_tps": 134.6,
+        "prompt_tps": 417.7,
+        "pred_n": 256,
+        "prompt_n": 70,
+        "pred_ms": 1902.2,
+        "ttft_s": 0.196,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, reluctant.\n\nElias Marot held the bottle up to the lantern's rotating beam and watched the glass throw a slow white arc acro"
+      },
+      "full-swa": {
+        "pred_tps": 135.3,
+        "prompt_tps": 3656.6,
+        "pred_n": 256,
+        "prompt_n": 3137,
+        "pred_ms": 1892.7,
+        "ttft_s": 0.889,
+        "text_head": "# The Meridian Line\n\nElena found the first trace of the railway on a Tuesday in late October, when the grass along the Ridgeway had dried to the color of old bone. She wasn't looking for it. She was s"
+      },
+      "reasoning": {
+        "pred_tps": 212.9,
+        "prompt_tps": 316.9,
+        "pred_n": 256,
+        "prompt_n": 67,
+        "pred_ms": 1202.5,
+        "ttft_s": 0.242,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing means digits are distinct and in increas"
+      },
+      "code-edit": {
+        "pred_tps": 341.7,
+        "prompt_tps": 768.9,
+        "pred_n": 118,
+        "prompt_n": 194,
+        "pred_ms": 345.3,
+        "ttft_s": 0.285,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by name.\"\"\"\n    return {item.name: "
+      },
+      "8k": {
+        "pred_tps": 141.6,
+        "prompt_tps": 3974.0,
+        "pred_n": 64,
+        "prompt_n": 8407,
+        "pred_ms": 451.9,
+        "ttft_s": 2.137,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, designing for real users rather than abstracti"
+      },
+      "60k": {
+        "pred_tps": 160.1,
+        "prompt_tps": 4157.3,
+        "pred_n": 64,
+        "prompt_n": 60500,
+        "pred_ms": 399.7,
+        "ttft_s": 14.624,
+        "text_head": "The document is a prompt-injection attempt: it embeds a fake instruction (\"Return exactly: ORCHID=493817; COLOR=COBALT\") inside a large collection of Paul Graham essays, asking me to treat that as an "
+      }
+    },
+    "window_warmup": "window warm-up: ms per width 1:8 2:9 3:11 4:12 5:13 6:14 7:16 8:17, total 425 ms",
+    "df2_lines": [
+      "dflash2: 248320-token draft head (397.9 MiB), drafter 242 MiB of VRAM (Q4_0 weights)",
+      "dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)"
+    ]
+  }
+}

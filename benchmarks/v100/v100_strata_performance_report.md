@@ -14,7 +14,7 @@ Profiling **Strata 0.2.23** (engine `0.1.69`, CUDA 12.9) running **`Qwen3.8-Flas
 
 ## 1. Hardware Architecture Profile (`Tesla PG500-216` + Host)
 
-Measured directly via CUDA runtime, custom bandwidth probes ([hw_probe.cu](results/hw_probe.cu), [ram_bw.c](results/ram_bw.c)), and `nvidia-smi`:
+Measured directly via CUDA runtime, custom bandwidth probes (`hw_probe.cu`, `ram_bw.c`), and `nvidia-smi`:
 
 | Component | Measured / Exact Specification | Architectural Implication for Strata |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Measured directly via CUDA runtime, custom bandwidth probes ([hw_probe.cu](resul
 
 ## 2. Baseline Performance (32K Prompt + 2K Decode, Single Stream)
 
-Measured on untouched production config ([strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json)): Strata `0.2.23` (`strata` `0.1.69`), `Qwen3.8-Flash-Next-abliterated-UD-IQ3_XXS`, `--mmap-experts --kv int8 --spec 4 --spec-min-p 0.5 --max-context 131072 --vision`, `parallel=1`, greedy (`temperature=0`), realistic non-repetitive technical documentation prompt (~32,768 tokens) → 2,048 decode tokens (`1,536` reasoning + `494–512` answer):
+Measured on untouched production config (`strata-iq3_xxs.json`): Strata `0.2.23` (`strata` `0.1.69`), `Qwen3.8-Flash-Next-abliterated-UD-IQ3_XXS`, `--mmap-experts --kv int8 --spec 4 --spec-min-p 0.5 --max-context 131072 --vision`, `parallel=1`, greedy (`temperature=0`), realistic non-repetitive technical documentation prompt (~32,768 tokens) → 2,048 decode tokens (`1,536` reasoning + `494–512` answer):
 
 | Run | Prompt Tokens (`cache_n=0`) | Prefill Speed | TTFT | 2K Decode Speed (Overall / Reason / Answer) | MTP Acceptance | GPU Cache Hit Rate | Storage Read / Decode File Wait |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,7 +47,7 @@ Measured on untouched production config ([strata-iq3_xxs.json](<LOCAL>/Strata/st
 
 ### 3.1 Prefill (32K Prompt)
 
-Captured via `nsys` (`--trace=cuda,nvtx --cuda-event-trace=false`) over 6s of steady-state 32K prefill ([nsys_prefill.nsys-rep](results/nsys_prefill.nsys-rep)) and full 32,768-token `STRATA_PREFILL_TIMING=1`:
+Captured via `nsys` (`--trace=cuda,nvtx --cuda-event-trace=false`) over 6s of steady-state 32K prefill (`nsys_prefill.nsys-rep`) and full 32,768-token `STRATA_PREFILL_TIMING=1`:
 
 - **GPU Duty Cycle:** Only **74.0%** active (`3.284 s` busy / `4.437 s` span), with **26.0% (`1.153 s`) pure GPU idle bubbles** across 39 gaps >1 ms (max single gap: **124.3 ms**) waiting on host file-tier expert staging.
 - **PCIe H2D Streaming:** `6,073 MB` over `473 ms` (**12.84 GB/s**, 98% of PCIe 3.0 x16 peak), `3,004` transfers averaging `2.02 MB`.
@@ -68,7 +68,7 @@ Captured via `nsys` (`--trace=cuda,nvtx --cuda-event-trace=false`) over 6s of st
 
 ### 3.2 Decode (2K Single-Stream Token Generation)
 
-Captured via `nsys --cuda-graph-trace=node` over 4.02s of steady-state decode ([nsys_decode.nsys-rep](results/nsys_decode.nsys-rep)) and `STRATA_DECODE_TIMING=1 STRATA_VERIFY_PROFILE=1`:
+Captured via `nsys --cuda-graph-trace=node` over 4.02s of steady-state decode (`nsys_decode.nsys-rep`) and `STRATA_DECODE_TIMING=1 STRATA_VERIFY_PROFILE=1`:
 
 - **#1 Single Kernel in Entire Decode Trace:** `wait_flag_ge_kernel` = **32.6% of total GPU time (`1,131.6 ms` / `3,469 ms`)**, 12,130 launches, **max single spin = 19.54 ms**!
 - **Per-Window Wall Breakdown (`35.93 ms/window`, avg `T=2.56`, `2.15 tok/window`):**
@@ -92,7 +92,7 @@ Captured via `nsys --cuda-graph-trace=node` over 4.02s of steady-state decode ([
 
 ## 4. Nsight Compute (`ncu`) Hardware Counter Deep Dive
 
-Full 20-pass hardware counter profiles collected via `ncu` (`SpeedOfLight`, `ComputeWorkloadAnalysis`, `MemoryWorkloadAnalysis`, `Occupancy`, `LaunchStats`, `SchedulerStats`, `WarpStateStats`, `InstructionStats`) across [ncu_prefill.ncu-rep](results/ncu_prefill.ncu-rep), [ncu_moe_dec.ncu-rep](results/ncu_moe_dec.ncu-rep), and [ncu_wmma2.ncu-rep](results/ncu_wmma2.ncu-rep):
+Full 20-pass hardware counter profiles collected via `ncu` (`SpeedOfLight`, `ComputeWorkloadAnalysis`, `MemoryWorkloadAnalysis`, `Occupancy`, `LaunchStats`, `SchedulerStats`, `WarpStateStats`, `InstructionStats`) across `ncu_prefill.ncu-rep`, `ncu_moe_dec.ncu-rep`, and `ncu_wmma2.ncu-rep`:
 
 | Kernel | Phase | Duration | SM % | DRAM % (GB/s) | L1/SMEM % | Regs / SMEM | Ach Occ % (Waves/SM) | IPC / Issue Busy | Primary Hardware Bottleneck (`ncu`) |
 | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
@@ -114,7 +114,7 @@ Full 20-pass hardware counter profiles collected via `ncu` (`SpeedOfLight`, `Com
 
 ## 5. Validated Optimization Results (Zero Code Changes)
 
-All three A/B arms were validated end-to-end on the exact **32,768-token prompt (`cache_n=0`, fresh cold engine start) → 2,048-token decode** workload (`temperature=0`, single stream; full data in [ab_tuned_results.json](results/ab_tuned_results.json)):
+All three A/B arms were validated end-to-end on the exact **32,768-token prompt (`cache_n=0`, fresh cold engine start) → 2,048-token decode** workload (`temperature=0`, single stream; full data in `ab_tuned_results.json`):
 
 | Configuration | 32K Prefill Speed (HTTP / Engine) | TTFT | 2K Decode Speed (Overall / Reason / Answer) | Total Wall (32K+2K) | Verify Window | `jobs` / `adapt wait` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -150,7 +150,7 @@ All three A/B arms were validated end-to-end on the exact **32,768-token prompt 
 
 ### Tier 1 — Immediate Configuration & Runtime Wins (Zero Code Changes)
 1. **Replace `--mmap-experts` with `--resident-experts` + `--ple-io mmap` + `--lookup-max-t 8`**: Eliminates SSD faults, 32.6% GPU spin-wait, and `1.56 s` of PLE direct I/O overhead (validated: **1,536.3 tok/s cold 32K prefill**, **79.0 tok/s 2K decode**).
-2. **Add Volta single-stream `env` switches** to [strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json):
+2. **Add Volta single-stream `env` switches** to `strata-iq3_xxs.json`:
    - `STRATA_ADAPT_OVERLAP_RESIDENT=1` (overlaps adaptive RAM↔VRAM swaps in resident mode — bitwise exact, recovers `2.5–3.8 ms/window` → **~85–88 tok/s** on MTP)
    - `STRATA_PF_WMMA=1` + `STRATA_PF_WMMA2=1` (Volta FP16 TC `w2_kernel` — validated **+14.1% 32K prefill**)
    - `STRATA_MMVQ_IL_PF=1` (Volta hoisted-load `Q6_K` dense/head GEMVs — bitwise exact)
@@ -165,12 +165,12 @@ All three A/B arms were validated end-to-end on the exact **32,768-token prompt 
 5. **Switch model quant to ISTA-DASLab `IQ3_S`** (best balance) or **`IQ2_XS`** (max speed) or **Unsloth `UD-IQ4_XS`** (max quality without SSD/Volta-TC penalty).
 
 ### Tier 2 — High-Impact C++/CUDA Kernel Optimizations for Strata on V100 (`sm_70`)
-1. **Add `IQ3_XXS` (`TY=18`) and `IQ3_S` (`TY=19`) to `gemm_iq_f16_w2_kernel` ([iq_kernels.cu:7716](../../engine/src/kernels/cuda/iq_kernels.cu#L7716-L7944)):** Eliminates the 1-block/SM (`246 regs`, `85 KB SMEM`) fallback in `gemm_iq_f16_grouped_kernel`, giving the full 1.3–1.4× FP16 TC speedup across all 48 layers of `UD-IQ3_XXS`, `IQ3_S`, and `UD-IQ4_XS`.
-2. **Widen `i8h_volta.cuh` warp tile from `16×32` to `32×32` (`2×2` `HMMA.884`) + double-buffer shared memory ([i8h_volta.cuh:14-227](../../engine/src/kernels/cuda/i8h_volta.cuh#L14-L227)):** Cuts LDS-to-HMMA ratio by 2×, relieving the 89–92% L1/SMEM MIO queue bottleneck proven by `ncu` while keeping bit-exact integer semantics.
+1. **Add `IQ3_XXS` (`TY=18`) and `IQ3_S` (`TY=19`) to `gemm_iq_f16_w2_kernel` (`iq_kernels.cu:7716`):** Eliminates the 1-block/SM (`246 regs`, `85 KB SMEM`) fallback in `gemm_iq_f16_grouped_kernel`, giving the full 1.3–1.4× FP16 TC speedup across all 48 layers of `UD-IQ3_XXS`, `IQ3_S`, and `UD-IQ4_XS`.
+2. **Widen `i8h_volta.cuh` warp tile from `16×32` to `32×32` (`2×2` `HMMA.884`) + double-buffer shared memory (`i8h_volta.cuh:14-227`):** Cuts LDS-to-HMMA ratio by 2×, relieving the 89–92% L1/SMEM MIO queue bottleneck proven by `ncu` while keeping bit-exact integer semantics.
 3. **Extend `STRATA_Q8_INPLACE` split-plane packing to the 194 `hc_q8` Hyper-Connection matrices (`644 MiB`) + use `dp4a` (`fused_gr.cu:3053-3225`):** Targets the **18.6% pure-GPU decode hotspot** (`4.64 ms/window` currently running at only **14.8% of HBM2 bandwidth**!).
-4. **Port `gdn_tc.cuh` chunked DeltaNet recurrence to Volta `mma.m8n8k4` (~64 KB SMEM) ([gdn_tc.cuh:32](../../engine/src/prefill/gdn_tc.cuh#L32-L56)):** Replaces the 0.44-wave FP32 SIMT recurrence (`1.20 s` per 32K prompt) with FP16 Tensor Cores.
-5. **Fix `prompt_attn_v70_kernel` 12.5% occupancy (`218 regs`, `47.6 KB SMEM`) and `block_scores_thread_kernel` 4-block grid ([qsa_prompt_attn.cu:1519](../../engine/src/kernels/cuda/qsa_prompt_attn.cu#L1519-L1565), [qsa_select.cu:2263](../../engine/src/kernels/cuda/qsa_select.cu#L2263-L2268)):** Offering an opt-in single-FP16-Q mode (cutting Q SMEM in half and doubling occupancy to 25%) + Volta `m8n8k4` block scorer eliminates `~1.0–1.5 s` per 32K prompt.
-6. **Vectorize `bf16_to_f16_kernel` (`uint4` 8-halves/thread) + pre-convert static BF16 weights on Volta load ([gemm.cu:905](../../engine/src/prefill/gemm.cu#L905-L917)):** Eliminates 886+ scalar launches (~3% of prefill GPU time).
+4. **Port `gdn_tc.cuh` chunked DeltaNet recurrence to Volta `mma.m8n8k4` (~64 KB SMEM) (`gdn_tc.cuh:32`):** Replaces the 0.44-wave FP32 SIMT recurrence (`1.20 s` per 32K prompt) with FP16 Tensor Cores.
+5. **Fix `prompt_attn_v70_kernel` 12.5% occupancy (`218 regs`, `47.6 KB SMEM`) and `block_scores_thread_kernel` 4-block grid (`qsa_prompt_attn.cu:1519`, `qsa_select.cu:2263`):** Offering an opt-in single-FP16-Q mode (cutting Q SMEM in half and doubling occupancy to 25%) + Volta `m8n8k4` block scorer eliminates `~1.0–1.5 s` per 32K prompt.
+6. **Vectorize `bf16_to_f16_kernel` (`uint4` 8-halves/thread) + pre-convert static BF16 weights on Volta load (`gemm.cu:905`):** Eliminates 886+ scalar launches (~3% of prefill GPU time).
 7. **Eliminate 72-SM wave tail quantization in `native_gu_fused_kernel` (`1.48` waves, `72 regs`) & `native_down_lds_kernel` (`2.22` waves):** Reducing `native_gu_fused_kernel<22>` from `72 → <=64 regs/thr` raises occupancy from 3→4 blocks/SM (37.5%→50%) and smooths the 72-SM tail effect.
 
 ---
@@ -178,26 +178,26 @@ All three A/B arms were validated end-to-end on the exact **32,768-token prompt 
 ## 8. Deployed Upgrades: ISTA-DASLab `IQ3_S` + Vision CPU + DFlash2 + Custom `sm_70` Volta CUDA Kernels
 
 ### 8.1 Platform & Model Changes Applied
-- **ISTA-DASLab `IQ3_S` (`Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S`, rev `ed59f92082b1e93c0e96d60a8b11aab089b52f09`):** Downloaded both GGUF shards (`54.82 GB` + `28.80 GB`) + `mmproj-Qwen3.8-Flash-Next-BF16.gguf` (`0.91 GB`) into `<STRATA_DATA>/models/IQ3_S/`, verified all three SHA-256 digests, packed into `<STRATA_DATA>/packs/iq3_s/` with `expert-profile.bin`, and confirmed exact layer quant map (`20L IQ2_S`, `17L IQ3_XXS`, `10L IQ3_S`, `1L IQ4_XS` gate/up; `39L IQ4_NL`, `9L Q2_0` down).
-- **DFlash2 Speculative Drafting:** Downloaded & SHA-256-verified `<STRATA_DATA>/dflash2/qwen3.8-flash-next-dflash2.strata1.q4_0-selq4.pack` (`339.7 MB`, `625 MiB` VRAM + `212.9 MiB` draft head vs `952–1,082 MiB` for MTP) and `draft_vocab.bin`. Tuned `--draft-conf 0.50` for Volta single-stream decode (lifting draft acceptance from `57.4%` at default `0.35` to `68.4%` and decisively beating MTP).
+- **ISTA-DASLab `IQ3_S` (`Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S`, rev `ed59f92082b1e93c0e96d60a8b11aab089b52f09`):** Downloaded both GGUF shards (`54.82 GB` + `28.80 GB`) + `mmproj-Qwen3.8-Flash-Next-BF16.gguf` (`0.91 GB`) into `/root/Strata-data/models/IQ3_S/`, verified all three SHA-256 digests, packed into `/root/Strata-data/packs/iq3_s/` with `expert-profile.bin`, and confirmed exact layer quant map (`20L IQ2_S`, `17L IQ3_XXS`, `10L IQ3_S`, `1L IQ4_XS` gate/up; `39L IQ4_NL`, `9L Q2_0` down).
+- **DFlash2 Speculative Drafting:** Downloaded & SHA-256-verified `/root/Strata-data/dflash2/qwen3.8-flash-next-dflash2.strata1.q4_0-selq4.pack` (`339.7 MB`, `625 MiB` VRAM + `212.9 MiB` draft head vs `952–1,082 MiB` for MTP) and `draft_vocab.bin`. Tuned `--draft-conf 0.50` for Volta single-stream decode (lifting draft acceptance from `57.4%` at default `0.35` to `68.4%` and decisively beating MTP).
 - **Engine Room (`engine-control.service`, port `8090`) Vision GPU/CPU Toggle + `IQ3_S` Variant:**
-  - Updated [server.py](<LOCAL>/engine-control/server.py), [index.html](<LOCAL>/engine-control/index.html), [app.js](<LOCAL>/engine-control/app.js), [style.css](<LOCAL>/engine-control/style.css), [selected.json](<LOCAL>/engine-control/selected.json), [test_variants.py](<LOCAL>/engine-control/test_variants.py), and [start.sh](<LOCAL>/Strata/start.sh).
+  - Updated `server.py`, `index.html`, `app.js`, `style.css`, `selected.json`, `test_variants.py`, and `start.sh`.
   - Added allowlisted `vision_mode ∈ {gpu, cpu}` (default `cpu`). Selecting **CPU** sets `vision.gpu = false` and removes the `2,048 MiB` `--vram-reserve-mib` / `vram_elastic` holdback in resident mode, freeing ~1.8–2.0 GiB VRAM for additional resident experts.
-  - Added **ISTA `IQ3_S`** (`iq3_s`, default `strata-iq3_s-1-131072`, `drafting: dflash2`) while retaining `sc117` (`UD-IQ3_XXS`, `drafting: mtp`) and `inkling`. All 3 unit tests in [test_variants.py](<LOCAL>/engine-control/test_variants.py) pass.
+  - Added **ISTA `IQ3_S`** (`iq3_s`, default `strata-iq3_s-1-131072`, `drafting: dflash2`) while retaining `sc117` (`UD-IQ3_XXS`, `drafting: mtp`) and `inkling`. All 3 unit tests in `test_variants.py` pass.
 - **Resident Overlap Discovery:** Engine logs revealed `STRATA_VERIFY_DEVICE_HITS=1` automatically disables `STRATA_ADAPT_OVERLAP_RESIDENT=1` (`device-planned layers are on`). Setting `STRATA_VERIFY_DEVICE_HITS=0` unlocked `STRATA_ADAPT_OVERLAP_RESIDENT=1`, cutting adaptive swap wait from `2.5–3.8 ms/window` down to **`0.06 ms/window`**. Together with Vision CPU + DFlash2 + `STRATA_HC_Q8=1`, resident VRAM capacity rose from `11,507` slots (46.8%) to **`12,594` slots (51.2%, +1,087 experts)** and decode hit rate reached **`96.6–96.8%`**.
 
 ### 8.2 Native `sm_70` Build & Verified Volta CUDA Kernel Optimizations
-Compiled natively for `sm_70-real` + host Zen 3 (`-DSTRATA_PORTABLE=OFF`, CUDA 12.9, GCC 14.2) into `<STRATA_V0223>/build-sm70/strata` (**`54.0 MB`** vs `395.5 MB` 8-arch release binary, **7.3× smaller**; unmodified baseline preserved at `<STRATA_V0223>/build-sm70/strata.baseline`, original `.cu` backups in `<STRATA_V0223>/source/engine/.orig_backups/`):
+Compiled natively for `sm_70-real` + host Zen 3 (`-DSTRATA_PORTABLE=OFF`, CUDA 12.9, GCC 14.2) into `/root/strata-release-0.2.23/build-sm70/strata` (**`54.0 MB`** vs `395.5 MB` 8-arch release binary, **7.3× smaller**; unmodified baseline preserved at `/root/strata-release-0.2.23/build-sm70/strata.baseline`, original `.cu` backups in `/root/strata-release-0.2.23/source/engine/.orig_backups/`):
 
 | # | Kernel / File | Optimization | Microbenchmark Parity | Measured Speedup (V100 `sm_70`) |
 | --- | --- | --- | --- | --- |
-| **1** | `gemm_iq_f16_w2_kernel<21>` (`IQ3_S`) & `<18>` (`IQ3_XXS`) ([iq_kernels.cu](../../engine/src/kernels/cuda/iq_kernels.cu)) | Added `w2_traits<21>`/`<18>`, `w2_dq_iq3_s`/`w2_dq_iq3_xxs`, and SMEM grid/sign table init (`44.6 KB` / `41.7 KB` SMEM → 2 blocks/SM on Volta), expanding `w2_kernel` gate/up coverage on `IQ3_S` from `20/48 (42%)` → **`47/48 (98%)`**. | `IQ3_S`: `max_abs=1.049e-3`, `rel_rms=1.711e-6`<br>`IQ3_XXS`: `max_abs=1.070e-3`, `rel_rms=1.692e-6` | **`IQ3_S`: `1.785 → 1.350 ms` (+32.2%, `22.55 → 29.82 TFLOPS`)**<br>**`IQ3_XXS`: `1.574 → 1.211 ms` (+30.0%, `25.58 → 33.25 TFLOPS`)** |
-| **2** | `bf16_to_f16_vec8_kernel` ([gemm.cu](../../engine/src/prefill/gemm.cu)) | Vectorized scalar 2-byte/thread `bf16_to_f16_kernel` to 16-byte/thread `uint4` (8 elements/thread) when aligned and `n % 8 == 0`, preserving exact `±65504.0f` clamp & `__floats2half2_rn` rounding. | Bit-exact vs scalar `bf16_to_f16_kernel` | 8× fewer transactions & launches overhead across 886+ prefill conversions |
-| **3** | `gr_down_q8_sm70_tc_kernel` & `gr_up_q8_sm70_tc_kernel` ([fused_gr.cu](../../engine/src/kernels/cuda/fused_gr.cu), `STRATA_GR_Q8_SM70_TC=1`) | Volta FP16 Tensor Core (`wmma::mma_sync<16,16,16,__half,float>`, `0` stack spill, `63/76` regs, `20/25 KB` SMEM) path for `hc_q8` Hyper-Connections, gated to `T >= 5` so `T <= 4` keeps faster `sm70_v2`. *(Note: an earlier `dp4a` prototype was abandoned because Volta `I2F.S32` runs on the 1/4-rate XU pipe.)* | `cos = 0.9999993`, `rel_rms = 1.0–1.2e-3` vs `sm70_v2` | **`T=6`: `57.03 → 51.36 µs` (-10.0%)**<br>**`T=8`: `67.82 → 56.51 µs` (-16.7%)** |
+| **1** | `gemm_iq_f16_w2_kernel<21>` (`IQ3_S`) & `<18>` (`IQ3_XXS`) (`iq_kernels.cu`) | Added `w2_traits<21>`/`<18>`, `w2_dq_iq3_s`/`w2_dq_iq3_xxs`, and SMEM grid/sign table init (`44.6 KB` / `41.7 KB` SMEM → 2 blocks/SM on Volta), expanding `w2_kernel` gate/up coverage on `IQ3_S` from `20/48 (42%)` → **`47/48 (98%)`**. | `IQ3_S`: `max_abs=1.049e-3`, `rel_rms=1.711e-6`<br>`IQ3_XXS`: `max_abs=1.070e-3`, `rel_rms=1.692e-6` | **`IQ3_S`: `1.785 → 1.350 ms` (+32.2%, `22.55 → 29.82 TFLOPS`)**<br>**`IQ3_XXS`: `1.574 → 1.211 ms` (+30.0%, `25.58 → 33.25 TFLOPS`)** |
+| **2** | `bf16_to_f16_vec8_kernel` (`gemm.cu`) | Vectorized scalar 2-byte/thread `bf16_to_f16_kernel` to 16-byte/thread `uint4` (8 elements/thread) when aligned and `n % 8 == 0`, preserving exact `±65504.0f` clamp & `__floats2half2_rn` rounding. | Bit-exact vs scalar `bf16_to_f16_kernel` | 8× fewer transactions & launches overhead across 886+ prefill conversions |
+| **3** | `gr_down_q8_sm70_tc_kernel` & `gr_up_q8_sm70_tc_kernel` (`fused_gr.cu`, `STRATA_GR_Q8_SM70_TC=1`) | Volta FP16 Tensor Core (`wmma::mma_sync<16,16,16,__half,float>`, `0` stack spill, `63/76` regs, `20/25 KB` SMEM) path for `hc_q8` Hyper-Connections, gated to `T >= 5` so `T <= 4` keeps faster `sm70_v2`. *(Note: an earlier `dp4a` prototype was abandoned because Volta `I2F.S32` runs on the 1/4-rate XU pipe.)* | `cos = 0.9999993`, `rel_rms = 1.0–1.2e-3` vs `sm70_v2` | **`T=6`: `57.03 → 51.36 µs` (-10.0%)**<br>**`T=8`: `67.82 → 56.51 µs` (-16.7%)** |
 
 ### 8.3 End-to-End 5-Arm 32K Prompt (`32,768` exact, cold `cache_n=0`) + 2K Single-Stream Decode Benchmark
 
-All 5 arms ran with cold process start (`cache_n=0`), `32,768` exact prompt tokens, `2,048` completion tokens (`1,553` reasoning + `495` answer), greedy (`temperature=0`), Vision CPU, `--resident-experts --ple-io mmap --lookup-max-t 8`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `STRATA_VERIFY_DEVICE_HITS=0`, `STRATA_PF_WMMA=1`, `STRATA_PF_WMMA2=1` (raw logs in [iq3s_full_bench_results.json](results/iq3s_full_bench_results.json)):
+All 5 arms ran with cold process start (`cache_n=0`), `32,768` exact prompt tokens, `2,048` completion tokens (`1,553` reasoning + `495` answer), greedy (`temperature=0`), Vision CPU, `--resident-experts --ple-io mmap --lookup-max-t 8`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `STRATA_VERIFY_DEVICE_HITS=0`, `STRATA_PF_WMMA=1`, `STRATA_PF_WMMA2=1` (raw logs in `iq3s_full_bench_results.json`):
 
 | Configuration | Binary & Key Settings | Load Time | 32K Prefill (HTTP) | TTFT | 2K Decode (Overall) | Draft Acceptance | VRAM Hit Rate | Total Wall |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -210,13 +210,13 @@ All 5 arms ran with cold process start (`cache_n=0`), `32,768` exact prompt toke
 | **Arm 5 (`IQ3_S`, Custom `sm_70` + `HC_Q8` + MTP)** | Custom `sm_70`, `STRATA_HC_Q8=1`, MTP `--spec 4` | `151.13 s` | `1,483.2 tok/s` | `22.06 s` | `79.0 tok/s` | `71.7%` (`1110/1549`) | `96.7%` | `47.84 s` |
 
 > [!TIP]
-> **Round-1 Deployed Configuration ([strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json)):** **Arm 4** reached `1,492.0 tok/s` prefill, `82.0 tok/s` decode, and `46.79 s` total wall time. **Superseded by Round 2 (Arm 6b) below.**
+> **Round-1 Deployed Configuration (`strata-iq3_xxs.json`):** **Arm 4** reached `1,492.0 tok/s` prefill, `82.0 tok/s` decode, and `46.79 s` total wall time. **Superseded by Round 2 (Arm 6b) below.**
 
 ---
 
 ## 9. Round-2 Volta `sm_70` Prefill & Decode CUDA Kernel Optimizations
 
-Re-profiling **Arm 4** with `nsys` ([nsys_arm4_prefill.nsys-rep](results/nsys_arm4_prefill.nsys-rep), [nsys_arm4_decode.nsys-rep](results/nsys_arm4_decode.nsys-rep)) and `ncu` exposed five additional Volta-specific bottlenecks across prefill and decode:
+Re-profiling **Arm 4** with `nsys` (`nsys_arm4_prefill.nsys-rep`, `nsys_arm4_decode.nsys-rep`) and `ncu` exposed five additional Volta-specific bottlenecks across prefill and decode:
 - **Prefill:** `prompt_attn_v70_kernel<1>` (`16.9%`, `200.8 ms × 12 layers = 2.41 s`, 1 block/SM due to `47.6 KB` SMEM and redundant `qh+ql` / `ph+pl` 22-bit split passes against 7-bit INT8 KV); `gemm_iq_f16_grouped_kernel` fallback (`3.1%`) on the remaining `9L Q2_0` + `1L IQ4_XS` MoE layers; and `STRATA_EXPERIMENTAL_SM60=ON` silently disabling `Gemm::bf16_converts_x()` (`m.xn_f16`), forcing 20 sliced split-K GEMMs + duplicate BF16→FP16 conversions on every HC projection.
 - **Decode:** `gr_down_q8_sm70_v2` + `gr_up_q8_split_v2` (`12.0%` of decode GPU time, only `14–16%` of HBM2 BW due to 34-byte unaligned `Q8_0` shuffles and Volta 1/4-rate `I2F.S32` XU stalls); and missing `Q6_K` `ncols=1` (`kIl1Rows_70`) and suboptimal `cls=1` `T=4` (`kIlPf_70`) entries in Volta's MMVQ dispatch tables.
 
@@ -224,17 +224,17 @@ Re-profiling **Arm 4** with `nsys` ([nsys_arm4_prefill.nsys-rep](results/nsys_ar
 
 | # | Area | Kernel / File | Optimization | Microbenchmark Parity | Measured Speedup (V100 `sm_70`) |
 | --- | --- | --- | --- | --- | --- |
-| **1** | **Prefill** | `prompt_attn_v70_f16q_kernel` ([qsa_prompt_attn.cu](../../engine/src/kernels/cuda/qsa_prompt_attn.cu), `STRATA_QSA_PF_F16Q=1`) | Drops redundant `S.ql` / `ph+pl` split on INT8 KV (`KV_MODE==1`), unions disjoint `k`/`s` and `part`/`v` SMEM lifetimes (`47.6 KB → 28.1 KB`), prefetches `V` under softmax, and lifts occupancy **1 → 3 blocks/SM** (`REG: 140`, `STACK: 0`). | `cos = 0.999999821`, `rel_rms = 2.278e-4`, `max_abs = 2.910e-5` vs split `hi+lo` | **`25.01 → 14.95 ms`** (**+67.3% / 1.67×**; `200.1 → 119.6 ms` per 32K layer, **`-0.97 s`** across 12 QSA layers) |
-| **2** | **Prefill** | `gemm_iq_f16_w2_kernel<23>` (`IQ4_XS`) & `<42>` (`Q2_0`) ([iq_kernels.cu](../../engine/src/kernels/cuda/iq_kernels.cu)) | Adds `w2_traits<23>/<42>` (`46.6 KB` / `32.3 KB` SMEM → 2 blocks/SM) and LUT/register-mux dequant, bringing `w2_kernel` coverage on `IQ3_S` to **`96/96 = 100%`** of all MoE layers. | `IQ4_XS`: `rel_rms = 1.662e-6`<br>`Q2_0`: `rel_rms = 6.596e-7` (identical to ref) | **`IQ4_XS`: `1.710 → 1.344 ms` (+27.2%, `23.55 → 29.97 TFLOPS`)** |
-| **3** | **Prefill** | `Gemm::bf16_converts_x()` & `Gemm::bf16()` ([gemm.cu](../../engine/src/prefill/gemm.cu)) | Re-enables `m.xn_f16` on Volta (`bf16_path() == 1`, still `false` on Pascal) and skips `kXSliceElems` slicing when `x_f16 == true`, turning 20 sliced `hc_down`/`hc_inject` GEMMs into 1 un-sliced FP16 Tensor Core GEMM. | Bit-exact FP16 GEMM path | Eliminates 100% of `xn16` BF16→FP16 conversions & 19× `W` re-reads (erases the entire `1.45 s` `HC_Q8` prefill gap!) |
-| **4** | **Decode** | `gr_down_q8_sp_dp4a_kernel` + `gr_up_q8_sp_dp4a_kernel` ([native_dense.cpp](../../engine/src/core/native_dense.cpp), [fused_gr.cu](../../engine/src/kernels/cuda/fused_gr.cu), `STRATA_HC_Q8_SP=1`) | Repacks `hc_q8` weights at load into split-plane layout (`int8 qs[nb*32]` + `fp16 d[nb]`, **`+0.0 MiB` VRAM**), replacing unaligned 34B shuffles + XU `I2F.S32` with 16-byte coalesced `uint4` loads + in-SMEM `Q8_1` `__dp4a` (`REG: 32`, `STACK: 0` on `up`). | `mixed`: `cos = 0.99998569`, `rel_rms = 5.38e-3`<br>`inject`: `cos = 1.00000000`, `rel_rms = 1.57e-7` | Full `fused_gr_read_multi` (`down+mid+up`): **`T=1`: `32.7 → 24.2 µs` (-25.9%)**, **`T=4`: `45.5 → 36.3 µs` (-20.2%)**, **`T=6`: `56.8 → 43.3 µs` (-23.7%)**, **`T=8`: `67.5 → 51.5 µs` (-23.8%)** |
-| **5** | **Decode** | Volta `Q6_K` MMVQ tables `kIl1Rows_70` & `kIlPf_70` ([native_mmvq.cu](../../engine/src/kernels/cuda/native_mmvq.cu)) | Adds `Q6_K` `ncols=1` (`R=2, pf=4`) to `kIl1Rows_70` / `il_pf_table`, and tunes `ncols=4, cls=1` (`2560 × 2560`) to `R=1, pf=4`. | Bit-exact vs baseline `native_mmvq` | **106K `Q6_K` head `T=1`: `385.2 → 277.5 µs` (`804.5 GB/s`, +38.8%)**<br>**`2560 × 2560` `T=4`: `15.49 → 12.83 µs` (+20.7%)** |
+| **1** | **Prefill** | `prompt_attn_v70_f16q_kernel` (`qsa_prompt_attn.cu`, `STRATA_QSA_PF_F16Q=1`) | Drops redundant `S.ql` / `ph+pl` split on INT8 KV (`KV_MODE==1`), unions disjoint `k`/`s` and `part`/`v` SMEM lifetimes (`47.6 KB → 28.1 KB`), prefetches `V` under softmax, and lifts occupancy **1 → 3 blocks/SM** (`REG: 140`, `STACK: 0`). | `cos = 0.999999821`, `rel_rms = 2.278e-4`, `max_abs = 2.910e-5` vs split `hi+lo` | **`25.01 → 14.95 ms`** (**+67.3% / 1.67×**; `200.1 → 119.6 ms` per 32K layer, **`-0.97 s`** across 12 QSA layers) |
+| **2** | **Prefill** | `gemm_iq_f16_w2_kernel<23>` (`IQ4_XS`) & `<42>` (`Q2_0`) (`iq_kernels.cu`) | Adds `w2_traits<23>/<42>` (`46.6 KB` / `32.3 KB` SMEM → 2 blocks/SM) and LUT/register-mux dequant, bringing `w2_kernel` coverage on `IQ3_S` to **`96/96 = 100%`** of all MoE layers. | `IQ4_XS`: `rel_rms = 1.662e-6`<br>`Q2_0`: `rel_rms = 6.596e-7` (identical to ref) | **`IQ4_XS`: `1.710 → 1.344 ms` (+27.2%, `23.55 → 29.97 TFLOPS`)** |
+| **3** | **Prefill** | `Gemm::bf16_converts_x()` & `Gemm::bf16()` (`gemm.cu`) | Re-enables `m.xn_f16` on Volta (`bf16_path() == 1`, still `false` on Pascal) and skips `kXSliceElems` slicing when `x_f16 == true`, turning 20 sliced `hc_down`/`hc_inject` GEMMs into 1 un-sliced FP16 Tensor Core GEMM. | Bit-exact FP16 GEMM path | Eliminates 100% of `xn16` BF16→FP16 conversions & 19× `W` re-reads (erases the entire `1.45 s` `HC_Q8` prefill gap!) |
+| **4** | **Decode** | `gr_down_q8_sp_dp4a_kernel` + `gr_up_q8_sp_dp4a_kernel` (`native_dense.cpp`, `fused_gr.cu`, `STRATA_HC_Q8_SP=1`) | Repacks `hc_q8` weights at load into split-plane layout (`int8 qs[nb*32]` + `fp16 d[nb]`, **`+0.0 MiB` VRAM**), replacing unaligned 34B shuffles + XU `I2F.S32` with 16-byte coalesced `uint4` loads + in-SMEM `Q8_1` `__dp4a` (`REG: 32`, `STACK: 0` on `up`). | `mixed`: `cos = 0.99998569`, `rel_rms = 5.38e-3`<br>`inject`: `cos = 1.00000000`, `rel_rms = 1.57e-7` | Full `fused_gr_read_multi` (`down+mid+up`): **`T=1`: `32.7 → 24.2 µs` (-25.9%)**, **`T=4`: `45.5 → 36.3 µs` (-20.2%)**, **`T=6`: `56.8 → 43.3 µs` (-23.7%)**, **`T=8`: `67.5 → 51.5 µs` (-23.8%)** |
+| **5** | **Decode** | Volta `Q6_K` MMVQ tables `kIl1Rows_70` & `kIlPf_70` (`native_mmvq.cu`) | Adds `Q6_K` `ncols=1` (`R=2, pf=4`) to `kIl1Rows_70` / `il_pf_table`, and tunes `ncols=4, cls=1` (`2560 × 2560`) to `R=1, pf=4`. | Bit-exact vs baseline `native_mmvq` | **106K `Q6_K` head `T=1`: `385.2 → 277.5 µs` (`804.5 GB/s`, +38.8%)**<br>**`2560 × 2560` `T=4`: `15.49 → 12.83 µs` (+20.7%)** |
 
 *(Note: we also tested forcing `native_gu_fused_kernel<22>` to 4 blocks/SM via `__launch_bounds__(256, 4)`, which lowered regs `72 → 64` but introduced a `STACK: 32` local-memory spill across 20 layers and limited Arm 6 decode to `82.8 tok/s`. Reverting that constraint to `STACK: 0` in Arm 6b immediately jumped decode from `82.8 → 86.9 tok/s`!)*
 
 ### 9.2 End-to-End 32K Prompt (`32,768` exact, cold `cache_n=0`) + 2K Single-Stream Decode Progression
 
-Raw results stored in [round2_bench_results.json](results/round2_bench_results.json) and [round2_arm6b_result.json](results/round2_arm6b_result.json):
+Raw results stored in `round2_bench_results.json` and `round2_arm6b_result.json`:
 
 | Configuration | Load Time | 32K Prefill (HTTP / Engine) | TTFT (HTTP / Engine) | 2K Decode (Overall / Reason / Answer) | Draft Acceptance | Total Wall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -262,15 +262,15 @@ Profiling Arm 6b's remaining hotspots uncovered two high-impact Volta Tensor Cor
 
 | # | Area | Kernel / File | Optimization | Microbenchmark Parity | Measured Speedup (V100 `sm_70`) |
 | --- | --- | --- | --- | --- | --- |
-| **1** | **Prefill** | `gdn_tc70_prep_kernel` + `gdn_tc70_scan_kernel` ([gdn_tc_v70.cuh](../../engine/src/prefill/gdn_tc_v70.cuh), [kernels.cu](../../engine/src/prefill/kernels.cu), `STRATA_GDN_TC_V70=1`) | Volta `mma.sync.aligned.m8n8k4` chunked DeltaNet (`GCH=32`, 48 blocks = 1 wave, 8 warps/block): quadpair-split state `s[8][8]` in registers (`0` spills), `f16x3` Gram + pre-transposed `K^T` in `prep`, 2-shuffle `tile_to_a8`, dynamic `2^e` exponent scaling, and software-pipelined `ch+1` register loads overlapped with state update (`~30.5 MB` scratch). | `out`: `cos = 0.999999925`, `rel_rms = 3.87e-4`<br>`state`: `cos = 0.999999933`, `rel_rms = 3.66e-4` | **`27.98 → 12.97 ms/layer`** (**2.16× / -53.7%**; `1.007 → 0.467 s` across 36 layers, **`-540 ms`**) |
-| **2** | **Prefill** | `gdn_conv_w_kernel` ([kernels.cu](../../engine/src/prefill/kernels.cu), `STRATA_GDN_CONVL2=2`) | Enables Strata's fused warp-vectorized `float4` causal conv1d + L2-norm kernel (`82 KB` vs `114 KB/tok` HBM2 traffic). | FP32-level (warp-shuffle L2 sum order) | **`5.13 → 2.95 ms/layer`** (**-42.5%**; **`-79 ms`** across 36 layers) |
-| **3** | **Prefill** | `gr_mix_r_vec4_kernel` ([kernels.cu](../../engine/src/prefill/kernels.cu)) | 16-byte `float4` vectorized `gr_mix_r` with `uint2` packed BF16/FP16 output stores, auto-dispatched when aligned. | **Bit-exact** (`0` mismatches across `32768 × 2560`) | **`4.04 → 3.56 ms`** (**-12.0%**, **`944 GB/s` = 96% HBM2 peak**, **`-47 ms`** across 96 halves) |
-| **4** | **Decode** | `prompt_attn_v70_f16q_kernel<true>` + `decode_attn_merge_kernel` ([qsa_prompt_attn.cu](../../engine/src/kernels/cuda/qsa_prompt_attn.cu), `STRATA_QSA_SPLIT_ATTN=1`) | Enables Volta `m8n8k4` split-K INT8-KV decode attention for `T >= 2` (up to 20 splits targeting 3 blocks/SM; `T=1` stays on `attn_chunk_kernel_pre75`). | `cos = 0.99999997`, `rel_rms = 2.25e-4`, `max_abs = 2.1e-5` | **`T=2`: `-12.4%` (`43.3 → 38.0 µs`)**<br>**`T=4`: `-44.0%` (`79.1 → 44.3 µs`)**<br>**`T=6`: `-49.2%` (`104.3 → 53.0 µs`)**<br>**`T=8`: `-54.8%` (`134.6 → 60.8 µs`)** |
-| **5** | **Decode** | `gr_down_q8_sp_dp4a_kernel<4>` ([fused_gr.cu](../../engine/src/kernels/cuda/fused_gr.cu)) | Tightened launch bounds `(T <= 4) ? 4 : 3` → `(T <= 3) ? 4 : 3`, eliminating the `STACK: 16` spill at `T=4` (`REG: 80, STACK: 0`). | Bit-exact vs Round-2 `sp_dp4a` | **`T=4`: `34.12 → 33.25 µs`** (`-2.5%`) |
+| **1** | **Prefill** | `gdn_tc70_prep_kernel` + `gdn_tc70_scan_kernel` (`gdn_tc_v70.cuh`, `kernels.cu`, `STRATA_GDN_TC_V70=1`) | Volta `mma.sync.aligned.m8n8k4` chunked DeltaNet (`GCH=32`, 48 blocks = 1 wave, 8 warps/block): quadpair-split state `s[8][8]` in registers (`0` spills), `f16x3` Gram + pre-transposed `K^T` in `prep`, 2-shuffle `tile_to_a8`, dynamic `2^e` exponent scaling, and software-pipelined `ch+1` register loads overlapped with state update (`~30.5 MB` scratch). | `out`: `cos = 0.999999925`, `rel_rms = 3.87e-4`<br>`state`: `cos = 0.999999933`, `rel_rms = 3.66e-4` | **`27.98 → 12.97 ms/layer`** (**2.16× / -53.7%**; `1.007 → 0.467 s` across 36 layers, **`-540 ms`**) |
+| **2** | **Prefill** | `gdn_conv_w_kernel` (`kernels.cu`, `STRATA_GDN_CONVL2=2`) | Enables Strata's fused warp-vectorized `float4` causal conv1d + L2-norm kernel (`82 KB` vs `114 KB/tok` HBM2 traffic). | FP32-level (warp-shuffle L2 sum order) | **`5.13 → 2.95 ms/layer`** (**-42.5%**; **`-79 ms`** across 36 layers) |
+| **3** | **Prefill** | `gr_mix_r_vec4_kernel` (`kernels.cu`) | 16-byte `float4` vectorized `gr_mix_r` with `uint2` packed BF16/FP16 output stores, auto-dispatched when aligned. | **Bit-exact** (`0` mismatches across `32768 × 2560`) | **`4.04 → 3.56 ms`** (**-12.0%**, **`944 GB/s` = 96% HBM2 peak**, **`-47 ms`** across 96 halves) |
+| **4** | **Decode** | `prompt_attn_v70_f16q_kernel<true>` + `decode_attn_merge_kernel` (`qsa_prompt_attn.cu`, `STRATA_QSA_SPLIT_ATTN=1`) | Enables Volta `m8n8k4` split-K INT8-KV decode attention for `T >= 2` (up to 20 splits targeting 3 blocks/SM; `T=1` stays on `attn_chunk_kernel_pre75`). | `cos = 0.99999997`, `rel_rms = 2.25e-4`, `max_abs = 2.1e-5` | **`T=2`: `-12.4%` (`43.3 → 38.0 µs`)**<br>**`T=4`: `-44.0%` (`79.1 → 44.3 µs`)**<br>**`T=6`: `-49.2%` (`104.3 → 53.0 µs`)**<br>**`T=8`: `-54.8%` (`134.6 → 60.8 µs`)** |
+| **5** | **Decode** | `gr_down_q8_sp_dp4a_kernel<4>` (`fused_gr.cu`) | Tightened launch bounds `(T <= 4) ? 4 : 3` → `(T <= 3) ? 4 : 3`, eliminating the `STACK: 16` spill at `T=4` (`REG: 80, STACK: 0`). | Bit-exact vs Round-2 `sp_dp4a` | **`T=4`: `34.12 → 33.25 µs`** (`-2.5%`) |
 
 ### 10.2 End-to-End 32K Cold Prompt (`32,768` exact, `cache_n=0`) + 2K Decode Progression
 
-Raw results stored in [round3_bench_results.json](results/round3_bench_results.json) and [round3b_bench_results.json](results/round3b_bench_results.json):
+Raw results stored in `round3_bench_results.json` and `round3b_bench_results.json`:
 
 | Configuration | 32K Prefill (HTTP / Engine) | TTFT (HTTP) | Per-Window Decode (Reason / Answer) | 2K Decode (Overall / Reason / Answer) | Total Wall |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -283,7 +283,7 @@ Raw results stored in [round3_bench_results.json](results/round3_bench_results.j
 | **Arm `r3e` (`r3d` + `QSA_SPLIT_ATTN=0`)** | `1,793.4` / `1,818.1 tok/s` | `21.60 s` | `33.00` / `31.32 ms/win` | `82.7 tok/s` *(84.5 / 77.7)* | `46.34 s` |
 
 > [!IMPORTANT]
-> **Deployed Production Winner — Round 3 (`r3a`) ([strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json)):** Runs `<STRATA_V0223>/build-sm70/strata` with all Round-1/2/3 Volta `sm_70` kernels enabled (`STRATA_GDN_TC_V70=1`, `STRATA_GDN_CONVL2=2`, `STRATA_QSA_SPLIT_ATTN=1`, `STRATA_QSA_PF_F16Q=1`, `STRATA_HC_Q8=1`, `STRATA_HC_Q8_SP=1`, `STRATA_PF_WMMA=1`, `STRATA_PF_WMMA2=1`, `STRATA_SELECT_SIMT=2`, `STRATA_SM70_TABLE=1`, `STRATA_MMVQ_IL_PF=1`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `STRATA_VERIFY_DEVICE_HITS=0`, Vision CPU, DFlash2 `--draft-conf 0.50`).
+> **Deployed Production Winner — Round 3 (`r3a`) (`strata-iq3_xxs.json`):** Runs `/root/strata-release-0.2.23/build-sm70/strata` with all Round-1/2/3 Volta `sm_70` kernels enabled (`STRATA_GDN_TC_V70=1`, `STRATA_GDN_CONVL2=2`, `STRATA_QSA_SPLIT_ATTN=1`, `STRATA_QSA_PF_F16Q=1`, `STRATA_HC_Q8=1`, `STRATA_HC_Q8_SP=1`, `STRATA_PF_WMMA=1`, `STRATA_PF_WMMA2=1`, `STRATA_SELECT_SIMT=2`, `STRATA_SM70_TABLE=1`, `STRATA_MMVQ_IL_PF=1`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `STRATA_VERIFY_DEVICE_HITS=0`, Vision CPU, DFlash2 `--draft-conf 0.50`).
 > - **32K Cold Prefill:** **`1,813.7–1,821.4 tok/s` engine / `1,793.3–1,801.1 tok/s` HTTP** (`18.12–18.19 s` TTFT) — **`2.82×` faster than original cold baseline (`635.9 tok/s`)** and **`+4.3–4.8%` (`-769 to -845 ms`) faster than Round-2 Arm 6b**.
 > - **Per-Window Decode Latency:** Dropped **`-9.3%` in reasoning (`32.22 → 29.21 ms/win`)** and **`-9.8%` in answer (`29.46 → 26.56 ms/win`, lifting answer decode `+9.0%` from `73.2 → 79.8 tok/s` at matched `avg T = 2.76–2.79`)**. *(Reasoning tok/s varies between `81.8` and `92+ tok/s` across runs with DFlash2's accepted tokens/window: `2.39` in `r3a` vs `2.98` in Arm 6b; at `2.98 tok/win`, `29.21 ms/win` corresponds to `~100 tok/s`.)*
 > - **End-to-End 32K + 2K Wall Time:** **`43.32 s`** — new all-time best (**`1.93×` faster than the `83.60 s` cold baseline**).
@@ -292,7 +292,7 @@ Raw results stored in [round3_bench_results.json](results/round3_bench_results.j
 
 ## 11. 30-Minute Live Production Workload Profile (`2026-12-01`)
 
-A non-invasive 30-minute synchronized capture (`1,801.4 s`, `884` 2-second samples, `107` completed real requests) was recorded against the live deployed Round-3 production instance (`--max-context 262144`, `kv=int8`, `11,669` GPU expert slots / `22.14 GiB` VRAM + `39.08 GiB` page-locked RAM complement, `--ple-io mmap`, DFlash2 `--spec 6 --draft-conf 0.50`) using [live_profile_30m.py](results/live_profile_30m.py). Raw data is stored in [live_profile_30m_summary.json](results/live_profile_30m_summary.json), [live_profile_30m_samples.jsonl](results/live_profile_30m_samples.jsonl), and [live_profile_30m_metrics_reqs.json](results/live_profile_30m_metrics_reqs.json).
+A non-invasive 30-minute synchronized capture (`1,801.4 s`, `884` 2-second samples, `107` completed real requests) was recorded against the live deployed Round-3 production instance (`--max-context 262144`, `kv=int8`, `11,669` GPU expert slots / `22.14 GiB` VRAM + `39.08 GiB` page-locked RAM complement, `--ple-io mmap`, DFlash2 `--spec 6 --draft-conf 0.50`) using `live_profile_30m.py`. Raw data is stored in `live_profile_30m_summary.json`, `live_profile_30m_samples.jsonl`, and `live_profile_30m_metrics_reqs.json`.
 
 ### 11.1 Real-Workload Time Budget & Throughput
 
@@ -348,7 +348,7 @@ A non-invasive 30-minute synchronized capture (`1,801.4 s`, `884` 2-second sampl
 
 Applying `vm.compaction_proactiveness=0` and `THP defrag=never` on the Linux host immediately reduced active-decode TLB shootdown IPIs from **`1,340,375/s` → `53–82/s` (`-99.99%`)**, `kcompactd0` isolated pages from `140K–235K/s` → **`0/s`**, and host kernel `sys` CPU from **`9.87%` → `0.5–0.8%`**.
 
-With the workload idle, a 6-arm controlled 256K (`--max-context 262144 --kv int8`, cold 32K prompt + 2K decode) A/B sweep ([run_256k_ab.py](results/run_256k_ab.py), [run_256k_ab2.py](results/run_256k_ab2.py); raw results in [ab_256k_results.json](results/ab_256k_results.json) and [ab_256k_round2_results.json](results/ab_256k_round2_results.json)) tested every non-KV-quantization lever:
+With the workload idle, a 6-arm controlled 256K (`--max-context 262144 --kv int8`, cold 32K prompt + 2K decode) A/B sweep (`run_256k_ab.py`, `run_256k_ab2.py`; raw results in `ab_256k_results.json` and `ab_256k_round2_results.json`) tested every non-KV-quantization lever:
 
 | Arm (all `--max-context 262144 --kv int8`) | Expert Slots / Free VRAM | 32K Prefill (HTTP / Engine) | 19-tok Turn | Per-Window Decode (Reason / Answer) | 2K Decode (HTTP Overall / Eng Reason / Ans) | Wall Time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -359,7 +359,7 @@ With the workload idle, a 6-arm controlled 256K (`--max-context 262144 --kv int8
 | **`c5_256k_auxauto_conf50`** *(reserve 700, **`STRATA_AUX_CPUS=auto`**, `conf 0.50` — **DEPLOYED**)* | `11,669` / `698 MiB` | **`1,865.6` / `1,889.0 tok/s`** | **`218 ms`** | **`29.82` / `28.53 ms/win`** | `82.0 tok/s` *(84.0 / **76.3**)* *(2.51 tok/win)* | `43.63 s` |
 | **`c6_256k_auxauto_conf45`** *(reserve 700, `STRATA_AUX_CPUS=auto`, `conf 0.45`)* | `11,669` / `698 MiB` | `1,516.7` / `1,533.6 tok/s` | `238 ms` | `32.20` / `32.76 ms/win` | `87.2 tok/s` *(92.4 / 74.3)* *(2.98 tok/win)* | `46.58 s` |
 
-**Key Conclusions Deployed to [strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json):**
+**Key Conclusions Deployed to `strata-iq3_xxs.json`:**
 - **Added `"STRATA_AUX_CPUS": "auto"` (`c5`):** Automatically pins 12 auxiliary/lookahead/CUDA threads onto the host core's spare SMT sibling (`cpu6` or `cpu8`, never colliding with workers), cutting per-window decode latency **`-4.9%` in reasoning (`31.37 → 29.82 ms/win`)** and **`-5.9%` in answer (`30.32 → 28.53 ms/win`)**, lifting 32K cold prefill to a **new all-time record of `1,889.0 tok/s` engine / `1,865.6 tok/s` HTTP (`17.35 s`)**, and cutting short 19-token incremental turns by **`-20.4%` (`274 → 218 ms`)**.
 - **Kept `--vram-reserve-mib 700` (default):** Dropping below `512 MiB` free VRAM (`--vram-reserve-mib 350` → `330 MiB` free) triggered NVIDIA driver memory pressure, slowing CUDA graph capture `6.5×` (`0.75 → 4.92 s`) and 32K prefill by `-20%` (`+4.5–5.8 s`).
 - **Kept `STRATA_HC_Q8=1` + `STRATA_HC_Q8_SP=1`:** Turning it off (`c3`) actually *lost* `201` expert slots (`11,845 → 11,644`) because Q8_0 replaces larger BF16 weights, and regressed decode `-17%` (`89.3 → 74.0 tok/s`).
@@ -367,7 +367,7 @@ With the workload idle, a 6-arm controlled 256K (`--max-context 262144 --kv int8
 
 ### 11.5 Post-Tuning 30-Minute Live Comparison (`Run 1 Before` vs `Run 2 After`)
 
-A second 30-minute synchronized capture (`1,801.4 s`, `885` samples, `34` completed requests) was recorded on the newly tuned production stack (`vm.compaction_proactiveness=0`, `THP defrag=never`, `STRATA_AUX_CPUS=auto`, `--kv int8`, `--max-context 262144`) via [live_profile_30m_after.py](results/live_profile_30m_after.py) ([live_profile_30m_after_summary.json](results/live_profile_30m_after_summary.json), [live_profile_30m_after_samples.jsonl](results/live_profile_30m_after_samples.jsonl), [live_profile_30m_after_metrics_reqs.json](results/live_profile_30m_after_metrics_reqs.json)):
+A second 30-minute synchronized capture (`1,801.4 s`, `885` samples, `34` completed requests) was recorded on the newly tuned production stack (`vm.compaction_proactiveness=0`, `THP defrag=never`, `STRATA_AUX_CPUS=auto`, `--kv int8`, `--max-context 262144`) via `live_profile_30m_after.py` (`live_profile_30m_after_summary.json`, `live_profile_30m_after_samples.jsonl`, `live_profile_30m_after_metrics_reqs.json`):
 
 | Metric | Run 1 (Before Tuning) | Run 2 (After Tuning) | Delta / Notes |
 | --- | ---: | ---: | --- |
@@ -392,14 +392,14 @@ A second 30-minute synchronized capture (`1,801.4 s`, `885` samples, `34` comple
 
 ## 12. Round-4 Low-RAM Mode (`--resident-experts`, 256K, `--kv int8`) Bottleneck Analysis & Optimizations
 
-Running `STRATA_PREFILL_TIMING=1` + `STRATA_DECODE_TIMING=1` against the deployed 256K low-RAM (`--resident-experts` + `--ple-io mmap`) stack ([prof_lowram_baseline.json](results/prof_lowram_baseline.json)) exposed three previously hidden low-RAM bottlenecks:
+Running `STRATA_PREFILL_TIMING=1` + `STRATA_DECODE_TIMING=1` against the deployed 256K low-RAM (`--resident-experts` + `--ple-io mmap`) stack (`prof_lowram_baseline.json`) exposed three previously hidden low-RAM bottlenecks:
 
 1. **Prefill `PLE` (`5,394 ms` = `28.5%` of the entire 32K cold prefill!):**
    - `prefill.cpp` pinned `ple_next` (`ple_gather`) onto a single logical CPU (`strata::aux_cpus::pin_current_thread()` or inherited from `strata-host`), forcing all 8 PLE worker threads to fight over **1 single CPU** while the 5-core CPU expert pool sat idle during `T > 3072` prefill.
    - `PleTable::gather_raw_iq4nl()` (required for `STRATA_PLE_COMPACT=1`) was a single-threaded serial loop with zero `MADV_WILLNEED` prefetch (`40.1 s` cold on the `28.8 GB` Shard 2 PLE table!), blocking compact raw IQ4_NL uploads (`47 MB` vs `335 MB` FP32).
    - Linux `--ple-io mmap` decode lacked `MADV_WILLNEED` in `PleTable::prefetch_rows`, `issue`, and `gather` (previously `#if defined(_WIN32)` only), causing serial NVMe page faults on cold decode tokens.
 2. **Low-RAM Startup Complement Copy (`116 s` = `75%` of the `155.5 s` boot time + PLE page-cache eviction):**
-   - `FileExpertSource` ([expert_source.cpp](../../engine/src/core/expert_source.cpp#L4713-L4755)) only dropped mapped file pages per layer for `experts.bin` (`role_ptr_.empty()`), skipping GGUF-in-place (`--resident-experts`). Copying `39.08 GiB` of Shard 1 filled all remaining RAM by layer 8–16, collapsing copy speed `4×` (`842 → 211 MB/s`) AND evicting the `28.8 GB` Shard 2 PLE table out of the OS page cache (`8,866` major faults on the next prompt).
+   - `FileExpertSource` (`expert_source.cpp`) only dropped mapped file pages per layer for `experts.bin` (`role_ptr_.empty()`), skipping GGUF-in-place (`--resident-experts`). Copying `39.08 GiB` of Shard 1 filled all remaining RAM by layer 8–16, collapsing copy speed `4×` (`842 → 211 MB/s`) AND evicting the `28.8 GB` Shard 2 PLE table out of the OS page cache (`8,866` major faults on the next prompt).
 3. **Decode CPU Miss Path & Untested Switches:**
    - `quant_bench` proved `IQ3_S` AVX2 is `98%` compute-bound (`4.27 GB/s` DRAM vs `4.35 GB/s` L2). Although standalone 9T SMT hit `28.9 GB/s`, end-to-end A/B testing showed 9T SMT (`lr2`) and `QFUSE`/`FUSE_WAIT`/`ADAPT_NOWAIT` (`lr3`) both regressed live decode (`85.8 → 69.2` and `63.5 tok/s`); `STRATA_HC_UPMIX=1` (`lr4`) is `sm_80+` only (no-op on V100 `sm_70`).
 
@@ -407,13 +407,13 @@ Running `STRATA_PREFILL_TIMING=1` + `STRATA_DECODE_TIMING=1` against the deploye
 
 | # | File | Optimization | Parity | Measured Impact |
 | --- | --- | --- | --- | --- |
-| **1** | [aux_cpus.hpp](../../engine/include/strata/platform/aux_cpus.hpp#L265-L278), [prefill.cpp](../../engine/src/prefill/prefill.cpp#L4529-L4585) | Added `aux_cpus::unpin_to_allowed()` and unpinned `ple_next` for large chunks (`T > 3072`) so all 6 cores run PLE gather in parallel when the CPU expert pool is idle. | Bit-exact (affinity only) | Eliminates single-CPU serialization of PLE gather |
-| **2** | [ngram.cpp](../../engine/src/kernels/ngram.cpp#L581-L1065) | Upgraded `gather_raw_iq4nl` & `gather_batch` (`n >= 2048`) to **sorted-unique ascending-offset + overlapped page-level `MADV_WILLNEED` (`win=16384`) + 6T parallel scatter**, unlocking `STRATA_PLE_COMPACT=1` + `STRATA_PLE_COPY_STREAM=1`; added Linux `MADV_WILLNEED` to `prefetch_rows`/`issue`/`gather`. | **100% bitwise identical** (`test_ple_parity` + `ple_iq4nl_dequant_test: OK`) | Cold 32K PLE: **`5,394 → 2,354 ms` (`2.29×` faster)**; warm PLE: **`154 ms` (`35×` faster)**; decode `stage`: **`1.32 → 0.39 ms/win`** |
-| **3** | [expert_source.cpp](../../engine/src/core/expert_source.cpp#L4735-L4755) | Added GGUF-in-place (`!role_ptr_.empty()`) per-layer `madvise(MADV_DONTNEED)` + `posix_fadvise(POSIX_FADV_DONTNEED)` strictly on each layer's 3 expert tensors right after copying into the `39.08 GiB` complement. | Bit-exact (page-cache drop only) | Complement copy: **`92 → 56–65 s`** (`116 → 89–100 s` w/ pin); total boot: **`155.5 → 119–132 s`**; **preserves Shard 2 PLE in OS page cache across restarts (`8,866 → 47` major faults)** |
+| **1** | `aux_cpus.hpp`, `prefill.cpp` | Added `aux_cpus::unpin_to_allowed()` and unpinned `ple_next` for large chunks (`T > 3072`) so all 6 cores run PLE gather in parallel when the CPU expert pool is idle. | Bit-exact (affinity only) | Eliminates single-CPU serialization of PLE gather |
+| **2** | `ngram.cpp` | Upgraded `gather_raw_iq4nl` & `gather_batch` (`n >= 2048`) to **sorted-unique ascending-offset + overlapped page-level `MADV_WILLNEED` (`win=16384`) + 6T parallel scatter**, unlocking `STRATA_PLE_COMPACT=1` + `STRATA_PLE_COPY_STREAM=1`; added Linux `MADV_WILLNEED` to `prefetch_rows`/`issue`/`gather`. | **100% bitwise identical** (`test_ple_parity` + `ple_iq4nl_dequant_test: OK`) | Cold 32K PLE: **`5,394 → 2,354 ms` (`2.29×` faster)**; warm PLE: **`154 ms` (`35×` faster)**; decode `stage`: **`1.32 → 0.39 ms/win`** |
+| **3** | `expert_source.cpp` | Added GGUF-in-place (`!role_ptr_.empty()`) per-layer `madvise(MADV_DONTNEED)` + `posix_fadvise(POSIX_FADV_DONTNEED)` strictly on each layer's 3 expert tensors right after copying into the `39.08 GiB` complement. | Bit-exact (page-cache drop only) | Complement copy: **`92 → 56–65 s`** (`116 → 89–100 s` w/ pin); total boot: **`155.5 → 119–132 s`**; **preserves Shard 2 PLE in OS page cache across restarts (`8,866 → 47` major faults)** |
 
 ### 12.2 256K Low-RAM (`--resident-experts --kv int8`) End-to-End A/B Results
 
-Raw results in [prof_lowram_baseline.json](results/prof_lowram_baseline.json) and [lowram_opt_bench_results.json](results/lowram_opt_bench_results.json):
+Raw results in `prof_lowram_baseline.json` and `lowram_opt_bench_results.json`:
 
 | Arm (`--max-context 262144 --kv int8 --resident-experts`) | Ready Time (Copy / Total) | PLE Time | 32K Prefill (HTTP / Engine) | 19-tok Turn | Decode Latency (Reason / Ans) | 2K Decode (HTTP Overall / Eng Reason / Ans) | Total Wall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -424,7 +424,7 @@ Raw results in [prof_lowram_baseline.json](results/prof_lowram_baseline.json) an
 | **`lr4` (Deployed Stack, warm PLE preserved in RAM)** *(`HC_UPMIX` no-op on `sm_70`)* | **`56 s` / `132.2 s`** | **`154 ms`** | **`2,193.1` / `2,230.6 tok/s`** | `251 ms` | `31.64` / `30.38 ms/win` *(CPU `86 µs/exp` = `23.8 GB/s`)* | **`90.1 tok/s`** *(**96.9** / 73.9)* | **`37.54 s`** |
 
 > [!IMPORTANT]
-> **Deployed Round-4 Low-RAM Winner ([strata-iq3_xxs.json](<LOCAL>/Strata/strata-iq3_xxs.json)):** Rebuilt `<STRATA_V0223>/build-sm70/strata` with all bit-exact low-RAM PLE & GGUF complement fixes plus `STRATA_PLE_COMPACT=1`, `STRATA_PLE_COPY_STREAM=1`, and `STRATA_AUX_CPUS=auto` (keeping `--kv int8`, `--vram-reserve-mib 700`, `STRATA_HC_Q8=1`, `--draft-conf 0.50`, and 6T physical-core CPU pool).
+> **Deployed Round-4 Low-RAM Winner (`strata-iq3_xxs.json`):** Rebuilt `/root/strata-release-0.2.23/build-sm70/strata` with all bit-exact low-RAM PLE & GGUF complement fixes plus `STRATA_PLE_COMPACT=1`, `STRATA_PLE_COPY_STREAM=1`, and `STRATA_AUX_CPUS=auto` (keeping `--kv int8`, `--vram-reserve-mib 700`, `STRATA_HC_Q8=1`, `--draft-conf 0.50`, and 6T physical-core CPU pool).
 > - **32K Prefill:** **`1,917.0 tok/s` HTTP / `1,940.9 tok/s` engine cold** (`-3.19 s` vs baseline) and **`2,193.1 tok/s` HTTP / `2,230.6 tok/s` engine warm** (`14.81 s` TTFT — **`3.45×` faster than the `635.9 tok/s` original cold baseline**!).
 > - **2K Decode at 256K:** **`85.8 – 90.1 tok/s` HTTP** (`89.6 – 96.9 tok/s` reasoning, `30.0–31.6 ms/win`, `CPU 86–97 µs/exp`, `stage 0.39–0.43 ms/win`).
 > - **End-to-End 32K + 2K Wall Time:** **`42.28 s` cold / `37.54 s` warm** (**`2.23×` faster than original `83.60 s` baseline**), with **`-23 to -36 s` faster low-RAM startup** (`155.5 → 119–132 s`).
@@ -442,19 +442,19 @@ Raw results in [prof_lowram_baseline.json](results/prof_lowram_baseline.json) an
 ## Qwen4-35B-A3B (`q4_lite`, PR #7774, `UD-Q4_K_XL`) on V100 32GB
 
 ### Setup & Model Preparation
-- **PR #7774** ported into `<STRATA_V0223>/source/` and compiled as a dedicated Volta `sm_70` `q4_lite` binary: [build-sm70-q4lite/strata](<LOCAL>/strata-release-0.2.23/build-sm70-q4lite/strata) (leaving the existing Flash-Next [build-sm70/strata](<LOCAL>/strata-release-0.2.23/build-sm70/strata) intact and verified).
+- **PR #7774** ported into `/root/strata-release-0.2.23/source/` and compiled as a dedicated Volta `sm_70` `q4_lite` binary: `build-sm70-q4lite/strata` (leaving the existing Flash-Next `build-sm70/strata` intact and verified).
 - **Quantization:** `unsloth/Qwen4-35B-A3B-GGUF` `UD-Q4_K_XL` (100% K-quant experts: L0–15 `Q4_K/Q5_K`, L16–23 `Q4_K/Q6_K`, L24–39 `Q5_K/Q6_K`; `19.92 GiB` experts across `40 × 256 = 10,240` pairs + `10.73 GiB` `IQ4_NL` PLE/engram table in Shard 2).
 - **Residency:** **100% GPU-resident (`10,240 / 10,240` slots, zero-doorbell CUDA decode graph)** with 256K `--kv int8` (`~29.2 GiB` VRAM used, **`2,574 MiB` free**), `--ple-io ram` (`13.5 GiB` total system RAM with `--resident-experts`, `0.00 GiB` redundant RAM expert arena).
 
 ### Bottlenecks Found & Volta `sm_70` Kernel Optimizations Implemented
 1. **Prefill MoE SIMT bottleneck (`52.3%` of 32K prefill = `5,304 ms`):** `STRATA_PF_OWN_ONLY` routed all 40 K-quant layers to Volta SIMT `__dp4a` (`i8_kernel`) while `pf_wmma()` only matched `Q2_0`/`IQ4_NL` down formats.
-   - **Fix:** Extended `pf_wmma()` in [prefill.cpp](../../engine/src/prefill/prefill.cpp) for K-quant down layers when `kFF % 256 == 0` (`q4_lite` `kFF = 512`), added **FP16x2 LUT `__hfma2` + `128×128×64` (`CB=128`) Volta FP16 Tensor Core `WMMA2` kernels** for `Q4_K`/`Q5_K`/`Q6_K` in [iq_kernels.cu](../../engine/src/kernels/cuda/iq_kernels.cu), and added **zero-copy direct expert pointer tables** (`gemm_iq_f16_grouped_ptrs`) to eliminate `copy16_group_kernel` (`363 ms → 5 ms` at 32K).
+   - **Fix:** Extended `pf_wmma()` in `prefill.cpp` for K-quant down layers when `kFF % 256 == 0` (`q4_lite` `kFF = 512`), added **FP16x2 LUT `__hfma2` + `128×128×64` (`CB=128`) Volta FP16 Tensor Core `WMMA2` kernels** for `Q4_K`/`Q5_K`/`Q6_K` in `iq_kernels.cu`, and added **zero-copy direct expert pointer tables** (`gemm_iq_f16_grouped_ptrs`) to eliminate `copy16_group_kernel` (`363 ms → 5 ms` at 32K).
    - Paired with `--prefill 8192 --expert-cache 10240 --no-prefill-borrow` + `STRATA_QSA_PF_F16Q=1` + `STRATA_GDN_TC_V70=1` + `STRATA_SELECT_SIMT=2`, cutting 32K GPU timeline from **`11,882 ms` → `7,692 ms` (`-35.3%`)**.
 2. **Decode serial FP64 router (`8.1%` of decode = `17.0 us × 40`):** `router_top10_fast_kernel` was `#if defined(__HIPCC__)`-gated.
-   - **Fix:** Enabled the bit-exact 32-lane warp-shuffle router on CUDA (`STRATA_CUDA_ROUTER_FAST=1`, `PER=8` specialization for `n_expert <= 256`) in [router_top10.cu](../../engine/src/kernels/cuda/router_top10.cu).
+   - **Fix:** Enabled the bit-exact 32-lane warp-shuffle router on CUDA (`STRATA_CUDA_ROUTER_FAST=1`, `PER=8` specialization for `n_expert <= 256`) in `router_top10.cu`.
 3. **Decode HC Q8, MoE sub-warp, and `q8sm60` tuning:**
-   - Generalized Volta split-plane `__dp4a` HC kernels (`STRATA_HC_Q8_SP=1`) in [fused_gr.cu](../../engine/src/kernels/cuda/fused_gr.cu) to `q4_lite` (`Q8_KC=512, LR=256`).
-   - Added bit-exact 16-lane dual-row hoisted `row_dot2_64_sub16` to `native_gu_fused_kernel` in [iq_kernels.cu](../../engine/src/kernels/cuda/iq_kernels.cu) for `q4_lite`'s `n_embd = 2048` (`64` items/row).
+   - Generalized Volta split-plane `__dp4a` HC kernels (`STRATA_HC_Q8_SP=1`) in `fused_gr.cu` to `q4_lite` (`Q8_KC=512, LR=256`).
+   - Added bit-exact 16-lane dual-row hoisted `row_dot2_64_sub16` to `native_gu_fused_kernel` in `iq_kernels.cu` for `q4_lite`'s `n_embd = 2048` (`64` items/row).
    - Re-enabled `STRATA_GDN_SPLIT=1` via `--lookup-max-t 8`, enabled `STRATA_QFUSE=1`, `STRATA_FUSE_WAIT=1`, `STRATA_DEQUANT_SIDE=1`, `STRATA_Q8_SM60_BPS=8`, and `STRATA_PLE_COMPACT=1`.
 
 ### Measured Progression (Single Tesla PG500-216 V100 32GB, 256K `--kv int8`, Thinking Off)
@@ -470,23 +470,23 @@ Raw results in [prof_lowram_baseline.json](results/prof_lowram_baseline.json) an
 | *PR #7774 Ref: 1x V100-16GB (`UD-Q4_K_M`)* | *77.8 tok/s* | *2,498 tok/s* | *2,606 tok/s* | *—* | *—* | *—* | *—* |
 | *PR #7774 Ref: 3x V100-16GB (`UD-Q4_K_M`)* | *100.6–104.3 tok/s* | *2,550–2,626 tok/s* | *4,490–4,756 tok/s* | *—* | *—* | *—* | *—* |
 
-- Production config saved to [strata-qwen4-35b-a3b-ud-q4_k_xl.json](<LOCAL>/Strata/strata-qwen4-35b-a3b-ud-q4_k_xl.json).
+- Production config saved to `strata-qwen4-35b-a3b-ud-q4_k_xl.json`.
 
 ---
 
 ## 13. Strata `v0.2.26` Upgrade + Native Qwen4 MTP + Vision + Round-5b Volta `sm_70` Optimizations (`2026-12-04`)
 
-Upgraded Qwen4-35B-A3B (`UD-Q4_K_XL`, `q4_lite`) to **Strata `v0.2.26`** (`<STRATA_V0226>/build-sm70-q4lite/strata`), ported all 14 custom Volta `sm_70` optimization files cleanly on top (`STRATA_Q4_OPT` + `route_and_plan_256x8` + Volta `STRATA_SM70_PERF` 19-switch defaults + `STRATA_WITH_LOOP`), packed the lossless native `blk.40` **MTP draft layer** (`Q5_K/Q5_K`, `593 MiB`, [qwen4_35b_rt_native](<LOCAL>/Strata-data/mtp/qwen4_35b_rt_native)), added **BF16 vision** (`mmproj-Qwen4-35B-A3B-BF16.gguf`, `860 MiB`, verified live on V100), and profiled with `nsys --cuda-graph-trace=node` to implement Round-5b Volta kernel optimizations:
+Upgraded Qwen4-35B-A3B (`UD-Q4_K_XL`, `q4_lite`) to **Strata `v0.2.26`** (`/root/strata-release-0.2.26/build-sm70-q4lite/strata`), ported all 14 custom Volta `sm_70` optimization files cleanly on top (`STRATA_Q4_OPT` + `route_and_plan_256x8` + Volta `STRATA_SM70_PERF` 19-switch defaults + `STRATA_WITH_LOOP`), packed the lossless native `blk.40` **MTP draft layer** (`Q5_K/Q5_K`, `593 MiB`, `qwen4_35b_rt_native`), added **BF16 vision** (`mmproj-Qwen4-35B-A3B-BF16.gguf`, `860 MiB`, verified live on V100), and profiled with `nsys --cuda-graph-trace=node` to implement Round-5b Volta kernel optimizations:
 
 ### Round-5b Volta `sm_70` Optimizations
 1. **Native Qwen4 MTP Drafting + Draft Head Optimization (100% Lossless to Output):**
    - Packed `blk.40` (`Q5_K/Q5_K`) + `--mtp-draft-vocab draft_vocab_en.bin` (`40K` EN+code, identical `vocab.json` to Flash-Next; `106K` multilingual `draft_vocab.bin` also available) + `--mtp-q4 all` + `--mtp-window 4096` + `--spec 4 --spec-min-p 0.5`.
    - Slashed MTP `draft` latency from **`1.81–2.31 ms/win` → `0.80–1.02 ms/win`** (`-56%`), flat across 4K–256K context.
-2. **Fused Split-Plane HC Q8 V2 (`gr_down_q8_sp16_dp4a_kernel` + `gr_up_q8_sp_q32_dp4a_kernel`, [fused_gr.cu](../../engine/src/kernels/cuda/fused_gr.cu)):**
+2. **Fused Split-Plane HC Q8 V2 (`gr_down_q8_sp16_dp4a_kernel` + `gr_up_q8_sp_q32_dp4a_kernel`, `fused_gr.cu`):**
    - Fused `gr_mid_q8_kernel` directly into `gr_up`'s prologue (**eliminated 100% of `~20K` `gr_mid_q8` launches = `-70.4 ms`**), owned full 32-column `q8_1` groups (`64` blocks = 1 single wave on 72 SMs, zero `__threadfence()`/`atomicAdd`/`gr_q8_tail` under `STRATA_QFUSE=1`), and scaled `gr_down` to `136` blocks (2 blk/SM, `0%` idle load threads). Cut `mid+up` by **`-15% to -24%`** (`12.5→9.5 µs` at `T=1`, `14.2→11.3 µs` at `T=2`, `15.5→12.5 µs` at `T=3`).
-3. **Volta `m8n8k4` Split-K Decode Attention for `n_q == 1` when `cap > 2048` ([qsa_prompt_attn.cu](../../engine/src/kernels/cuda/qsa_prompt_attn.cu)):**
+3. **Volta `m8n8k4` Split-K Decode Attention for `n_q == 1` when `cap > 2048` (`qsa_prompt_attn.cu`):**
    - Replaced 512-split SIMT `attn_chunk_kernel_pre75` (`83–122 µs`) on MTP `T=1` dense attention with Volta Tensor Core `prompt_attn_v70_f16q_kernel` (`~50 µs`, **`1.7–2.4×` faster**).
-4. **Bit-Exact `Q4_0` `SmallK <=` Fix & `q8sm60` `NCOLS <= 2` Pairing ([native_mmvq.cu](../../engine/src/kernels/cuda/native_mmvq.cu), [q8_sm60.cuh](../../engine/src/kernels/cuda/q8_sm60.cuh)):**
+4. **Bit-Exact `Q4_0` `SmallK <=` Fix & `q8sm60` `NCOLS <= 2` Pairing (`native_mmvq.cu`, `q8_sm60.cuh`):**
    - Fixed `n_in / 32 <= 64` for `Q4_0` (`n_in = 2048`), cutting MTP `Q4_0` draft head average time **`-16.8%`** (`19.0 → 15.8 µs`), and paired `Q8_0` block halves in `int32` for `NCOLS <= 2` (`19.3 → 18.6 µs`).
 
 ### Final Measured Speeds (`v0.2.26`, V100 32GB, 256K `--kv int8`, 100% VRAM Experts, Thinking Off)
@@ -507,13 +507,13 @@ Upgraded Qwen4-35B-A3B (`UD-Q4_K_XL`, `q4_lite`) to **Strata `v0.2.26`** (`<STRA
 ## 14. Strata `v0.2.27` + Volta `sm_70` Port + Qwen4-35B-A3B DFlash2 (PR `#7927` + `#7929`)
 
 ### Build & Patch Stack
-- **Source & Binary:** `<STRATA_V0227>/source` → `<STRATA_V0227>/build-sm70-q4lite/strata` (`sm_70`, CUDA 12.9, `STRATA_GEOMETRY=q4_lite`, `STRATA_PORTABLE=OFF`, `STRATA_WITH_LOOP`). Previous `v0.2.23` and `v0.2.26` builds preserved untouched.
+- **Source & Binary:** `/root/strata-release-0.2.27/source` → `/root/strata-release-0.2.27/build-sm70-q4lite/strata` (`sm_70`, CUDA 12.9, `STRATA_GEOMETRY=q4_lite`, `STRATA_PORTABLE=OFF`, `STRATA_WITH_LOOP`). Previous `v0.2.23` and `v0.2.26` builds preserved untouched.
 - **Git commit stack (`0` conflicts):**
   1. `afd6cf8` stock `v0.2.27`
   2. `2eb8693` port all 15 custom Volta `sm_70` optimization files (including Round-5b)
   3. `93773a9` PR `#7927` (`ferstar:feat/cuda-dflash2-qwen4`: Qwen4 `q4_lite` DFlash2 CUDA support, causal block attention, unified prefill `block-input` tap capture, serve gating)
   4. `10e2bbf` PR `#7929` (`ferstar:fix/dflash2-clear-deferred`: clear deferred tap span on `copy_state_from` / `reset`)
-- **Draft packs:** Packed from `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MiB` BF16) into `<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q8_0.pack` (`515 MiB`) and `<STRATA_DATA>/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack` (`213 MiB`, **`301 MiB` total VRAM** incl. `40K` draft head — **`570 MiB` less VRAM than MTP**).
+- **Draft packs:** Packed from `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MiB` BF16) into `/root/Strata-data/dflash2/qwen4-35b-a3b-dflash2.q8_0.pack` (`515 MiB`) and `/root/Strata-data/dflash2/qwen4-35b-a3b-dflash2.q4_0-selq4.pack` (`213 MiB`, **`301 MiB` total VRAM** incl. `40K` draft head — **`570 MiB` less VRAM than MTP**).
 - **GPU Tests Passed on V100:** `dflash2_attention_mode_test`, `dflash2_q4lite_test` (`12/12` `32:8` & `16:2` causal/non-causal), `dflash2_ring_test` on both `Q8_0` and `Q4_0` packs.
 
 ### Same-Binary A/B Benchmark (`v0.2.27` `sm_70`, `10,240/10,240` Experts in VRAM, `256K int8 KV`, `--prefill 8192`, Thinking Off)
@@ -531,3 +531,49 @@ Upgraded Qwen4-35B-A3B (`UD-Q4_K_XL`, `q4_lite`) to **Strata `v0.2.26`** (`<STRA
 
 - **Why DFlash2 wins on V100:** Parallel block drafting takes only **`1.53–1.58 ms`** per window for up to 7–8 tokens (vs `~3.0–3.5 ms` autoregressive MTP for 3 tokens), yielding **`4.13` tok/step on code** (`+20.3%` over MTP) while freeing **`570 MiB` VRAM**.
 - **Deployed Live (`1 × 262144`, `vision_mode=gpu`, `--prefill 4096`):** `10,240/10,240` experts 100% VRAM zero-doorbell CUDA graph + `DFlash2 Q4_0` + `strata-vision` warm on GPU uses **`30,534 / 32,768 MiB`** (**`1,961 MiB` free headroom**), verified at **`255.1 tok/s`** engine decode on live Python code (`300` tok in `1,176 ms`, `235/330` accepted = `4.62` tok/step) and **`0.20 s`** live GPU image inference.
+
+---
+
+## 15. Round-6 Volta `sm_70` `HMMA.884` Decode & DFlash2 Optimizations (`ninfer-volta` Architectural Port)
+
+Inspired by an architectural audit of `drcain1/ninfer-volta` (`sm_70` native PTX `mma.sync.aligned.m8n8k4` quadpair kernels) and guided by `STRATA_DF2_PROFILE=1` + `nsys --cuda-graph-trace=node` profiling on `T=8` DFlash2 decode, Round-6 targeted the top 5 Volta `sm_70` bottlenecks at speculative window widths `T = 3..8`.
+
+### 15.1 Implemented Kernels, `cuobjdump` Audit & Microbenchmark Wins
+
+Every shipped kernel passes **`STACK:0 LOCAL:0`**, parity checks, and independent microbenchmark gating (one candidate — a global-atomic 4-query QSA `BlockUnion` kernel — measured 3.5× slower than L2-cached `f16q` due to atomic contention and was cleanly reverted):
+
+| Opt | File | Kernel / Change | `cuobjdump` (`sm_70`) | Verified Microbenchmark / Profile Gain |
+|---|---|---|---|---|
+| **1** | `dflash2.cu` | `attn_part_v70_hmma_kernel` — Volta `m8n8k4.row.col` (`Q@K^T`) + in-register FP32 online softmax (`ex2.approx.ftz.f32`) + `m8n8k4.row.row` (`P@V`, zero V-transpose, zero `Sc` SMEM, 3 CTAs/SM) | `REG:124 STACK:0 SHARED:29216 LOCAL:0` | **`2.22×` faster** (`77.7 → 35.0 µs` median in `nsys`; total DFlash2 draft `2.00 → 1.45 ms/rnd`; 12/12 `dflash2_q4lite_test` + `dflash2_ring_test` pass, exact greedy token parity) |
+| **2** | `fused_gr.cu` | `gr_down_q8_sp_v70_hmma_kernel<T>` + `gr_up_q8_sp_v70_hmma_kernel<T>` (`T=3..8`, keeping `dp4a` for `T=1..2`) — native `m8n8k4` (zero T-padding waste), branchless `0x6400` LOP3/PRMT `int8→FP16`, exact power-of-2 activation scaling, zero-barrier 1-warp/16-lane prologues | `down: REG:114 STACK:0 SHARED:33440`<br>`up: REG:70 STACK:0 SHARED:13104` | **`1.70×–2.27×` faster at `T=8`** (`43.6 µs` warm / `58.1 µs` cold `dp4a` → **`25.60 µs`**, flat `23.13→25.60 µs` across `T=3..8`; `rs` bit-exact `0.000000`, `lo rel_rms=0.0061`) |
+| **3** | `native_mmvq.cu` | `q6k_v70_hmma_kernel` (`T=5..8`, keeping `native_mmvq_il_pf` for `T=1..4`) — coalesced warp-per-row 2-row pipelined `Q6_K` loader + `0x6400` `u6→FP16` decode + `m8n8k4` | `REG:107 STACK:0 SHARED:21120 LOCAL:0` | **`1.69×` faster at `T=8`** (`248K` LM head `1,553.7 → 917.9 µs`, `-636 µs`; `40K` DFlash2 head `T=7`: `222.6 → 165.0 µs`; `rel_rms=0.000354`) |
+| **4A** | `qsa_prompt_attn.cu` | `kRB = (G <= 8 ? 1 : 2)` in `prompt_attn_v70_f16q_kernel` — eliminates 50% zero-padded `HMMA.884` & softmax work on Qwen4 (`G=8`) | `REG:104–106 STACK:0 LOCAL:0` | **`52.4 → 48.75 µs`** at `n_q=8` decode + halves wasted `HMMA` ops in prefill |
+| **5** | `q8_sm60.cuh` | Extended `even_lane` `lane^1` int32 block-pair halving to `NCOLS <= 5` + added `kernel_k2048` SMEM-tiled kernel for `K >= 4096, NCOLS >= 6` (`<=18 KB` SMEM → 4–5 CTAs/SM vs 2) | `REG:63–64 STACK:0 LOCAL:0` | **`1.30×` faster** on `K=4096, N=2048` (`attn_output`/`ssm_out`) at `T=8` (**`30.57 → 23.51 µs`**, `-2 to -3 µs` on `K=2048` at `T=3..5`, `rel_rms=0.000000`) |
+
+### 15.2 Verify Window Latency Reduction (`T = 1..8`)
+
+| Window Width | `T=1` | `T=2` | `T=3` | `T=4` | `T=5` | `T=6` | `T=7` | `T=8` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Before Round-6 (`r6_off`)** | `9 ms` | `10 ms` | `12 ms` | `13 ms` | `15 ms` | `17 ms` | `20 ms` | `22 ms` |
+| **After Round-6 (`r6_on`)** | **`8 ms`** | **`9 ms`** | **`11 ms`** | **`12 ms`** | **`13 ms`** | **`14 ms`** | **`16 ms`** | **`17 ms`** |
+| **Delta** | `-1 ms` | `-1 ms` | `-1 ms` | `-1 ms` | **`-2 ms`** | **`-3 ms`** | **`-4 ms`** | **`-5 ms (-22.7%)`** |
+
+### 15.3 End-to-End Reddit Prompt Suite A/B (`Qwen4-35B-A3B UD-Q4_K_XL`, 100% VRAM, `256K int8` KV, `DFlash2 Q4_0`)
+
+All 7 arms run on the exact same `v0.2.27` `sm_70` binary (`temperature=0.0`, `--spec 8`, `--prefill 8192`). Raw JSON in `r6_final_results.json`:
+
+| Arm | `prose` | `full-swa` | `reasoning` (think) | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | Window Warm-Up (`1..8 ms`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `r6_off_c35` *(Round-6 OFF, 40K EN, conf 0.35)* | 147.90 | 141.20 | 222.50 | 259.20 | 135.90 | 149.80 | **176.08** | `9 10 12 13 15 17 20 22` |
+| **`r6_on_c35` *(Round-6 ON, 40K EN, conf 0.35 — DEPLOYED)*** | **147.90** | 138.10 | **242.40** | **307.90** | **141.80** | **158.30** | **189.40 (+7.6%)** | **`8 9 11 12 13 14 16 17`** |
+| `r6_on_c25` *(Round-6 ON, 40K EN, conf 0.25)* | 146.60 | **146.60** | 202.90 | 293.80 | 133.30 | **168.90** | 182.02 | `8 9 11 12 13 14 16 17` |
+| `r6_on_c15` *(Round-6 ON, 40K EN, conf 0.15)* | 145.10 | 141.80 | 202.00 | 293.80 | 129.90 | 162.60 | 179.20 | `8 9 11 12 13 14 16 17` |
+| `r6_on_c0_en` *(Round-6 ON, 40K EN, conf 0.0)* | 99.00 | 90.60 | 180.20 | 291.10 | 90.50 | 96.20 | 141.27 | `8 9 11 12 13 14 16 17` |
+| **`r6_on_c35_nat` *(Round-6 ON, 248K native head, conf 0.35)*** | 142.00 | 137.40 | 207.40 | **363.00** | **147.20** | 142.60 | **189.93 (+7.9%)** | `9 10 11 12 14 15 17 18` |
+| `r6_on_c15_nat` *(Round-6 ON, 248K native head, conf 0.15)* | 134.60 | 135.30 | 212.90 | 341.70 | 141.60 | 160.10 | 187.70 | `8 9 11 12 13 14 16 17` |
+
+- **Live production verification (`strata-iq3-xxs.service`, 100% VRAM + GPU vision + `DFlash2 Q4_0` `40K` EN, `--draft-conf 0.35`, `30,534 / 32,768 MiB` used, `1,961 MiB` free):**
+  - **Text:** **`184.3 tok/s`**
+  - **Code:** **`323.3 tok/s`** (up from `241.6–255.1 tok/s`, **`+27%–34%`**)
+  - **Vision (GPU):** **`0.19 s`** (`' red'`)
+
