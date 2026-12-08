@@ -577,3 +577,27 @@ All 7 arms run on the exact same `v0.2.27` `sm_70` binary (`temperature=0.0`, `-
   - **Code:** **`323.3 tok/s`** (up from `241.6–255.1 tok/s`, **`+27%–34%`**)
   - **Vision (GPU):** **`0.19 s`** (`' red'`)
 
+---
+
+## 16. Strata `v0.2.29` (`0.1.77`) + `STRATA_GU_NT512` Volta Default + Unsloth 2026-12-07 MTP (`graft_mtp.py`)
+
+### 16.1 Upstream & Reference Audit (`2026-12-08`)
+- **`Niko1221/Strata` `v0.2.29` (`0.1.77`):** Already includes Qwen4 DFlash2 CUDA + deferred tap fix (PR `#7927` + `#7929`), quoted `</think>` empty-answer parser fix (`a16119da`), native `STRATA_GU_NT512` 16-warp K-quant MoE decode kernels (`iq_kernels.cu`), and updated 2026-12-07 Qwen4 MTP support. All 16 Volta `sm_70` + Round-6 `HMMA.884` files were ported cleanly onto `v0.2.29` (plus fixing a `v0.2.29` `mixed == nullptr` guard in `gr_mix_r_vec4_kernel`), passing `cuobjdump` (`STACK:0 LOCAL:0` on all Volta + Round-6 kernels), 12/12 `dflash2_q4lite_test`, and `dflash2_ring_test` (`Q4_0` & `Q8_0`).
+- **`drcain1/ninfer-volta` (`87768df3`):** Non-persistent 8-CTA/SM (`REG:64 STACK:0`, 32 warps/SM) NVFP4 MoE decode refactor. Directly inspired auditing Strata `v0.2.29`'s new `STRATA_GU_NT512` K-quant MoE decode kernels on V100: `NT=256` compiled to `REG:98–99` (16 warps/SM) and `native_down_lds` `STACK:16`, whereas `NT=512` compiles to **`REG:64 STACK:0` (32 warps/SM, double Volta occupancy, bit-exact logits)**. Enabled `gu_nt512()` by default on `sm_70` after winning **6/6 prompts** in A/B testing.
+- **Unsloth `MTP/graft_mtp.py` (`unsloth/Qwen4-35B-A3B-GGUF`):** In-place patched `blk.40.*` (`0.59 GB` range download instead of `24 GB`) in `Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf` with full-file SHA-256 verification (`c70ce391c1a6` → `df7f699db92f`), then re-packed `/root/Strata-data/mtp/qwen4_35b_rt_native` (`experts.bin` `553.6 MB` native `Q5_K/Q5_K`, `dense.bin` `67.7 MB`).
+
+### 16.2 Same-Binary A/B Results (`v0.2.29` `sm_70`, `Qwen4-35B-A3B UD-Q4_K_XL`, 100% VRAM, `256K int8` KV, `40K` EN vocab)
+
+Raw results in `v0229_ab_results.json`:
+
+| Arm (`v0.2.29` `sm_70` + Round-6) | `prose` | `full-swa` | `reasoning` (think) | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | Window Warm-Up (`1..8 ms`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `df2_nt256` *(DFlash2 `Q4_0`, `NT=256`)* | 145.8 | 136.0 | 239.6 | 305.3 | 138.9 | 154.4 | **186.67** | `9 10 12 13 14 15 17 18` |
+| **`df2_nt512` *(DFlash2 `Q4_0`, `STRATA_GU_NT512=1` — DEPLOYED)*** | **148.2** | **138.6** | **245.1** | **312.3** | **142.4** | **159.0** | **190.93 (+2.3%)** | **`8 9 11 11 13 14 16 16`** |
+| `mtp_old` *(Dec 4 MTP `blk.40` `Q5_K`, `--spec 4`, `NT=512`)* | 144.5 | 129.6 | 185.9 | 256.7 | 140.3 | 160.4 | **169.57** | `8 9 11 11 13 14 - 16` |
+| **`mtp_new` *(Dec 7 Unsloth MTP `graft_mtp.py`, `--spec 4`, `NT=512`)*** | **152.9** | **141.9** | **204.0** | 251.9 | **141.1** | **166.8** | **176.43 (+4.0%)** | **`8 9 11 11 13 14 - 16`** |
+
+- **`STRATA_GU_NT512=1` (`sm_70` default):** Bit-exact identical token trajectories and acceptance counts, beating `NT=256` on **6/6 prompts (`+2.3%` mean)** and beating `v0.2.27` Round-6 (`189.40`) on **6/6 prompts**, pushing `T=4` verify to `11 ms` and `T=8` to **`16 ms` (`-6 ms / -27.3%` vs pre-Round-6 `22 ms`)**.
+- **2026-12-07 Unsloth MTP vs DFlash2 `Q4_0`:** Grafting the new MTP weights lifts MTP **`+4.0%` overall** (`+9.7%` reasoning `2.44→2.67` tok/win, `+9.5%` full-swa `1.78→1.94`, `+5.8%` prose `1.90→2.00`, `+4.0%` 60k `2.46→2.56`) — actually edging out DFlash2 on prose, full-swa, and 60k! Overall **DFlash2 `Q4_0`** remains **`+8.2%` faster** (`190.93` vs `176.43` mean), dominating code-edit (**`312.3` vs `251.9`, `+24.0%`**) and reasoning (**`245.1` vs `204.0`, `+20.1%`**) while using `570 MiB` less VRAM.
+
+

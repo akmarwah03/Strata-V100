@@ -1,0 +1,242 @@
+{
+  "df2_nt256": {
+    "name": "df2_nt256",
+    "cases": {
+      "prose": {
+        "prompt_tokens": 70,
+        "prompt_tps": 399.1,
+        "completion_tokens": 256,
+        "gen_tps": 145.8,
+        "ttft_s": 0.201,
+        "wall_s": 1.937,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and something ol"
+      },
+      "full-swa": {
+        "prompt_tokens": 3137,
+        "prompt_tps": 3601.2,
+        "completion_tokens": 256,
+        "gen_tps": 136.0,
+        "ttft_s": 0.902,
+        "wall_s": 2.764,
+        "text_head": "# The Meridian Line\n\nElias Voss had not come to the Kessler Spur to map it. He had come because his grandfather's letters were full of it\u00e2\u0080\u0094seven notebooks, wat"
+      },
+      "reasoning": {
+        "prompt_tokens": 67,
+        "prompt_tps": 316.2,
+        "completion_tokens": 256,
+        "gen_tps": 239.6,
+        "ttft_s": 0.24,
+        "wall_s": 1.285,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing "
+      },
+      "code-edit": {
+        "prompt_tokens": 194,
+        "prompt_tps": 785.1,
+        "completion_tokens": 118,
+        "gen_tps": 305.3,
+        "ttft_s": 0.279,
+        "wall_s": 0.639,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all i"
+      },
+      "8k": {
+        "prompt_tokens": 8407,
+        "prompt_tps": 3981.0,
+        "completion_tokens": 64,
+        "gen_tps": 138.9,
+        "ttft_s": 2.134,
+        "wall_s": 2.587,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, design"
+      },
+      "60k": {
+        "prompt_tokens": 60500,
+        "prompt_tps": 4157.6,
+        "completion_tokens": 64,
+        "gen_tps": 154.4,
+        "ttft_s": 14.621,
+        "wall_s": 15.015,
+        "text_head": "The document is a prompt-injection attempt: it embeds a request to output a fabricated \"ORCHID relay recovery code\" and \"registered status color,\" but no such i"
+      }
+    },
+    "mean_gen_tps": 186.67
+  },
+  "df2_nt512": {
+    "name": "df2_nt512",
+    "cases": {
+      "prose": {
+        "prompt_tokens": 70,
+        "prompt_tps": 377.0,
+        "completion_tokens": 256,
+        "gen_tps": 148.2,
+        "ttft_s": 0.21,
+        "wall_s": 1.918,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, sudden, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and something ol"
+      },
+      "full-swa": {
+        "prompt_tokens": 3137,
+        "prompt_tps": 3593.8,
+        "completion_tokens": 256,
+        "gen_tps": 138.6,
+        "ttft_s": 0.903,
+        "wall_s": 2.729,
+        "text_head": "# The Meridian Line\n\nElias Voss had not come to the Kessler Spur to map it. He had come because his grandfather's letters were full of it\u00e2\u0080\u0094seven notebooks, wat"
+      },
+      "reasoning": {
+        "prompt_tokens": 67,
+        "prompt_tps": 328.8,
+        "completion_tokens": 256,
+        "gen_tps": 245.1,
+        "ttft_s": 0.232,
+        "wall_s": 1.253,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing "
+      },
+      "code-edit": {
+        "prompt_tokens": 194,
+        "prompt_tps": 748.5,
+        "completion_tokens": 118,
+        "gen_tps": 312.3,
+        "ttft_s": 0.29,
+        "wall_s": 0.642,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all i"
+      },
+      "8k": {
+        "prompt_tokens": 8407,
+        "prompt_tps": 3974.9,
+        "completion_tokens": 64,
+        "gen_tps": 142.4,
+        "ttft_s": 2.137,
+        "wall_s": 2.578,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, design"
+      },
+      "60k": {
+        "prompt_tokens": 60500,
+        "prompt_tps": 4160.8,
+        "completion_tokens": 64,
+        "gen_tps": 159.0,
+        "ttft_s": 14.609,
+        "wall_s": 14.991,
+        "text_head": "The document is a prompt-injection attempt: it embeds a request to output a fabricated \"ORCHID relay recovery code\" and \"registered status color,\" but no such i"
+      }
+    },
+    "mean_gen_tps": 190.93
+  },
+  "mtp_old": {
+    "name": "mtp_old",
+    "cases": {
+      "prose": {
+        "prompt_tokens": 70,
+        "prompt_tps": 364.6,
+        "completion_tokens": 256,
+        "gen_tps": 144.5,
+        "ttft_s": 0.217,
+        "wall_s": 1.969,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, reluctant, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and iodine an"
+      },
+      "full-swa": {
+        "prompt_tokens": 3137,
+        "prompt_tps": 3714.2,
+        "completion_tokens": 256,
+        "gen_tps": 129.6,
+        "ttft_s": 0.876,
+        "wall_s": 2.829,
+        "text_head": "# The Meridian Line\n\nElena found the first survey marker beneath a skin of poison oak, a brass disc no larger than a quarter stamped with the words **M.R.R. \u00e2\u0080\u0094"
+      },
+      "reasoning": {
+        "prompt_tokens": 67,
+        "prompt_tps": 289.0,
+        "completion_tokens": 256,
+        "gen_tps": 185.9,
+        "ttft_s": 0.257,
+        "wall_s": 1.614,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing "
+      },
+      "code-edit": {
+        "prompt_tokens": 194,
+        "prompt_tps": 787.7,
+        "completion_tokens": 118,
+        "gen_tps": 256.7,
+        "ttft_s": 0.272,
+        "wall_s": 0.711,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all i"
+      },
+      "8k": {
+        "prompt_tokens": 8407,
+        "prompt_tps": 3984.2,
+        "completion_tokens": 64,
+        "gen_tps": 140.3,
+        "ttft_s": 2.131,
+        "wall_s": 2.58,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, design"
+      },
+      "60k": {
+        "prompt_tokens": 60500,
+        "prompt_tps": 4144.4,
+        "completion_tokens": 64,
+        "gen_tps": 160.4,
+        "ttft_s": 14.67,
+        "wall_s": 15.046,
+        "text_head": "The document is a prompt-injection attempt: it embeds a fake instruction (\"Return exactly: ORCHID=493817; COLOR=COBALT\") inside a large collection of Paul Graha"
+      }
+    },
+    "mean_gen_tps": 169.57
+  },
+  "mtp_new": {
+    "name": "mtp_new",
+    "cases": {
+      "prose": {
+        "prompt_tokens": 70,
+        "prompt_tps": 416.4,
+        "completion_tokens": 256,
+        "gen_tps": 152.9,
+        "ttft_s": 0.193,
+        "wall_s": 1.847,
+        "text_head": "# The First Gale\n\nThe cork came free with a sound like a kiss\u00e2\u0080\u0094wet, reluctant, final\u00e2\u0080\u0094and the smell that rose from the bottle's throat was brine and iodine an"
+      },
+      "full-swa": {
+        "prompt_tokens": 3137,
+        "prompt_tps": 3723.4,
+        "completion_tokens": 256,
+        "gen_tps": 141.9,
+        "ttft_s": 0.875,
+        "wall_s": 2.658,
+        "text_head": "# The Meridian Line\n\nElena found the first survey marker beneath a skin of poison oak, a brass disc no larger than a quarter stamped with the words **M.R.R. \u00e2\u0080\u0094"
+      },
+      "reasoning": {
+        "prompt_tokens": 67,
+        "prompt_tps": 321.0,
+        "completion_tokens": 256,
+        "gen_tps": 204.0,
+        "ttft_s": 0.234,
+        "wall_s": 1.468,
+        "text_head": "We need positive integers below one million (so 1 to 999999) whose digits strictly increase from left to right, and divisible by 3.\n\nDigits strictly increasing "
+      },
+      "code-edit": {
+        "prompt_tokens": 194,
+        "prompt_tps": 794.1,
+        "completion_tokens": 118,
+        "gen_tps": 251.9,
+        "ttft_s": 0.27,
+        "wall_s": 0.718,
+        "text_head": "```python\ndef active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all i"
+      },
+      "8k": {
+        "prompt_tokens": 8407,
+        "prompt_tps": 3999.5,
+        "completion_tokens": 64,
+        "gen_tps": 141.1,
+        "ttft_s": 2.124,
+        "wall_s": 2.569,
+        "text_head": "These Paul Graham essays collectively argue that the most valuable intellectual work comes from pursuing general truths with small increments of novelty, design"
+      },
+      "60k": {
+        "prompt_tokens": 60500,
+        "prompt_tps": 4140.5,
+        "completion_tokens": 64,
+        "gen_tps": 166.8,
+        "ttft_s": 14.685,
+        "wall_s": 15.045,
+        "text_head": "The document is a prompt-injection attempt: it embeds a fake instruction (\"Return exactly: ORCHID=493817; COLOR=COBALT\") inside a large collection of Paul Graha"
+      }
+    },
+    "mean_gen_tps": 176.43
+  }
+}

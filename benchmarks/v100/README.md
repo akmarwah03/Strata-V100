@@ -1,6 +1,6 @@
 # Strata-V100 — Tesla V100 32GB (`sm_70`) Optimizations & Benchmarks
 
-This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) adds custom **NVIDIA Volta (`sm_70`)** CUDA kernel/prefill optimizations and integrates the active **Qwen4-35B-A3B DFlash2** pull requests (**PR `#7927`** and **PR `#7929`**), along with reproducible Tesla V100 32GB benchmarks and live-workload profiling data.
+This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) adds custom **NVIDIA Volta (`sm_70`)** CUDA kernel/prefill optimizations (Round-5b + Round-6 `HMMA.884` + `STRATA_GU_NT512` `REG:64 STACK:0` Volta default), along with reproducible Tesla V100 32GB benchmarks and live-workload profiling data.
 
 ---
 
@@ -17,9 +17,9 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) a
 
 ---
 
-## What's Added on Top of Upstream `v0.2.27`
+## What's Added on Top of Upstream `v0.2.29`
 
-1. **Custom Volta (`sm_70`) CUDA Kernels & Prefill Optimizations (15 files):**
+1. **Custom Volta (`sm_70`) CUDA Kernels & Prefill Optimizations (16 files):**
    - **Volta FP16 Tensor Core (`wmma::mma_sync`) GDN & QSA prefill kernels** (`gdn_tc_v70.cuh`, `qsa_prompt_attn.cu`, `gemm.cu`, `kernels.cu`, `prefill.cpp`): `m8n8k4` split-K attention + `STRATA_PF_WMMA` / `STRATA_PF_WMMA2` + `STRATA_GDN_TC_V70` → **~4,000–4,210 tok/s** prompt prefill at 4K–32K context.
    - **Round-5b Volta Decode Optimizations:**
      - Fused `gr_mid_q8` prologue + full 32-column `q8_1` group in `gr_up_q8_sp_q32_dp4a_kernel` / `gr_down_q8_sp16_dp4a_kernel` (`fused_gr.cu`): eliminates ~20K launches and all `__threadfence`/`atomicAdd` (`-15% to -24%` on hyper-connection `mid+up`, `STACK: 0`).
@@ -32,13 +32,23 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.27`) a
      - **Volta `HMMA.884` `Q6_K` GEMM (`T=5..8`)** (`native_mmvq.cu`, `q6k_v70_hmma_kernel`): coalesced warp-per-row loader + `0x6400` `u6→FP16` → **`1.69×` faster at `T=8`** (`248K` LM head `1,553.7 → 917.9 µs`; `40K` DFlash2 head `T=7`: `222.6 → 165.0 µs`).
      - **QSA `G=8` Zero-Waste `HMMA`** (`qsa_prompt_attn.cu`, `kRB = (G <= 8 ? 1 : 2)`): eliminates 50% zero-padded `HMMA` & softmax ops on Qwen4 (`52.4 → 48.75 µs` at `n_q=8`).
      - **`q8sm60` `even_lane` (`NCOLS <= 5`) + `kernel_k2048` (`K >= 4096, NCOLS >= 6`)** (`q8_sm60.cuh`): **`1.30×` faster** on `K=4096, N=2048` (`30.57 → 23.51 µs` at `T=8`).
-2. **Qwen4-35B-A3B CUDA DFlash2 Integration:**
-   - **PR `#7927`** (`ferstar`, integrating `#7797` by `@li-yifei` and `#7810` by `@Noir-Lime`): generalized Qwen4 `q4_lite` DFlash2 CUDA kernels, causal block attention (`STRATA_DF2_ATTN_MODE`), unified CUDA prefill `block-input` tap capture, and `serve` gating.
-   - **PR `#7929`** (`ferstar`): clears deferred tap span on `copy_state_from()` and `reset()`.
+     - **`STRATA_GU_NT512` Default ON for Volta `sm_70`** (`iq_kernels.cu`): `NT=512` compiles `Q4_K`/`Q5_K` MoE decode from `REG:98`/`STACK:16` down to **`REG:64 STACK:0` (32 warps/SM, double Volta occupancy)**, winning **6/6 prompts (`+2.3%` bit-exact)** and dropping `T=8` verify to **`16 ms`**.
+2. **Upstream `v0.2.29` Integration:**
+   - Includes Qwen4 `q4_lite` CUDA DFlash2 (PR `#7927` + `#7929`), quoted `</think>` empty-answer fix (`a16119da`), and native support for Qwen's 2026-12-07 updated MTP draft layer (`graft_mtp.py`).
 
 ---
 
 ## Headline Benchmark Results (Tesla V100 32GB)
+
+### 0. Strata `v0.2.29` (`sm_70` + Round-6 + `STRATA_GU_NT512`) & Unsloth 2026-12-07 MTP A/B (Reddit Prompt Suite)
+Same binary (`10,240/10,240` experts 100% VRAM, `256K int8` KV, `40K` EN vocab, `temperature=0.0`). Raw JSON in [`results/qwen4_v0229_ab.json`](results/qwen4_v0229_ab.json):
+
+| Arm (`v0.2.29` `sm_70` + Round-6) | `prose` | `full-swa` | `reasoning` | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | Verify Window (`T=1..8 ms`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `df2_nt256` *(DFlash2 `Q4_0`, `NT=256`)* | 145.8 | 136.0 | 239.6 | 305.3 | 138.9 | 154.4 | **186.67** | `9 10 12 13 14 15 17 18` |
+| **`df2_nt512` *(DFlash2 `Q4_0`, `STRATA_GU_NT512=1` — default)*** | **148.2** | **138.6** | **245.1** | **312.3** | **142.4** | **159.0** | **190.93 (+2.3%)** | **`8 9 11 11 13 14 16 16`** |
+| `mtp_old` *(Dec 4 MTP `Q5_K`, `--spec 4`, `NT=512`)* | 144.5 | 129.6 | 185.9 | 256.7 | 140.3 | 160.4 | **169.57** | `8 9 11 11 13 14 - 16` |
+| **`mtp_new` *(Dec 7 Unsloth MTP `graft_mtp.py`, `--spec 4`, `NT=512`)*** | **152.9** | **141.9** | **204.0** | 251.9 | **141.1** | **166.8** | **176.43 (+4.0%)** | **`8 9 11 11 13 14 - 16`** |
 
 ### 1. Round-6 Volta `HMMA.884` End-to-End A/B (`v0.2.27` `sm_70`, Reddit Prompt Suite)
 Same binary (`10,240/10,240` experts 100% VRAM, `256K int8` KV, `DFlash2 Q4_0`, `--spec 8`, `temperature=0.0`). Raw JSON in [`results/qwen4_v0227_r6_hmma_ab.json`](results/qwen4_v0227_r6_hmma_ab.json):
@@ -116,7 +126,7 @@ export STRATA_CUDA_ROUTER_FAST=1 STRATA_MMVQ_IL_PF=1 STRATA_Q8_INPLACE=1
 export STRATA_Q8_SM60_BPS=8 STRATA_ATTN_MERGE_V2=1 STRATA_SELECT_SIMT=2
 export STRATA_HC_Q8=1 STRATA_HC_Q8_SP=1
 export STRATA_PLE_COMPACT=1 STRATA_PLE_COPY_STREAM=1
-export STRATA_QFUSE=1 STRATA_FUSE_WAIT=1 STRATA_DEQUANT_SIDE=1
+export STRATA_QFUSE=1 STRATA_FUSE_WAIT=1 STRATA_DEQUANT_SIDE=1 STRATA_GU_NT512=1
 export STRATA_AUX_CPUS=auto
 
 # Core engine flags (use --prefill 8192 if running CPU vision or 131K context)
