@@ -34,4 +34,9 @@ void native_moe_combine_multi_hits(const float* hits, const float* weights, cons
 void native_moe_combine_multi_hits_gated(const float* hits, const float* weights, const float* shared,
                                          const float* shared_gate, float* output, int64_t n_embd, int64_t k, int n_tok,
                                          void* stream);
+/// Fused MoE combine (hits, gated) + pending FFN residual write + control vector (project or add) in a single launch.
+void native_moe_combine_cvec_gated(const float* hits, const float* weights, const float* shared,
+                                   const float* shared_gate, float* R, const float* inj,
+                                   const float* cv_v, const float* cv_s, const int* cv_on,
+                                   int cv_mode, int64_t n_embd, int hc, int k, int n_tok, void* stream);
 }

@@ -3796,7 +3796,43 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         sh9_[grp] = {};
 #endif
         strata::dispatch::notef("combine layer: kind %ld (0 per-token, 1 multi, 2 multi+hits, 3 multi+hits gated)", (long) (sg_gated_[grp] ? 3 : hits_in_combine ? 2 : (dec_batch && n > 1 && native_moe_combine_enabled()) ? 1 : 0));
-        if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
+        static const bool decode_cvec_fuse_on = [] {
+            const char* e = std::getenv("STRATA_DECODE_CVEC_FUSE");
+            return !e || e[0] != '0';
+        }();
+        const bool is_last_step =
+#ifdef STRATA_WITH_LOOP
+            cyc ? (cvis->head && sidx + 1 == loop_plan.size()) : (l == g.n_layers - 1 && sidx + 1 == loop_plan.size());
+#else
+            (l == g.n_layers - 1);
+#endif
+        const bool loop_needs_bo =
+#ifdef STRATA_WITH_LOOP
+            (loop_on && (stp.materialize_after || loop_adapter().dual_coda));
+#else
+            false;
+#endif
+        const bool tap_needs_bo =
+#ifdef STRATA_WITH_LOOP
+            (tap_on_ && !tap_block_ && (!batch_rec_ || tap_batch_) && l < (int64_t) tap_slot_.size() && tap_slot_[(size_t) l] >= 0 &&
+             loop_tap_pass(stp, loop_adapter(), bypass_loaded_));
+#else
+            (tap_on_ && !tap_block_ && (!batch_rec_ || tap_batch_) && l < (int64_t) tap_slot_.size() && tap_slot_[(size_t) l] >= 0);
+#endif
+        const float *cv_dir = nullptr, *cv_s = nullptr;
+        const int* cv_on = nullptr;
+        const bool cvec_fused_combine =
+            decode_cvec_fuse_on && sg_gated_[grp] && !remote_opt_ && !is_last_step && !loop_needs_bo && !tap_needs_bo &&
+            cvec().covers(l) && cvec_tables(&cv_dir, &cv_s, &cv_on) &&
+            K == strata::core::kCompiledGeometry.n_expert_used && (N % 4 == 0) && N <= 4096 &&
+            (((uintptr_t) parts_out | (uintptr_t) (shared_ + tb * N) | (uintptr_t) Rt(tb) | (uintptr_t) (cv_dir + (size_t) l * N)) & 15u) == 0;
+        if (cvec_fused_combine) {
+            try {
+                native_moe_combine_cvec_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, Rt(tb),
+                                              inj2_ + tb * HC, cv_dir + (size_t) l * N, cv_s + l, cv_on,
+                                              cvec().mode, N, (int) HC, (int) K, n, cs);
+            } catch (const std::exception& e) { err = "verify combine+cvec: " + std::string(e.what()); return false; }
+        } else if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
@@ -3900,7 +3936,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (cvec().covers(l)) cvec_apply(Rt(tb), l, n, HC * N, nullptr, 0, nullptr, 0, false, cs);
             loop_after();
 #endif
-        } else if (cvec().covers(l)) {
+        } else if (cvec().covers(l) && !cvec_fused_combine) {
             cvec_apply(Rt(tb), l, n, HC * N, bo_ + tb * N, N, inj2_ + tb * HC, HC, true, cs);
         }
         return true;

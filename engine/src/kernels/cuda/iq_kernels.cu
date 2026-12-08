@@ -6968,7 +6968,8 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
     block_q8_1* STRATA_PDL_RESTRICT hq = hq_;
     using F = Fmt<TG>;
     constexpr bool kHasGrid = (TG == 16 || TG == 17 || TG == 18 || TG == 21 || TG == 22);
-    static_assert(NT == 256 || (NT == 512 && !kHasGrid && TG != 40), "native_gu_fused_kernel: NT = 512 is for the K-quant and Q8_0 formats");
+    static_assert(NT == 256 || (NT == 512 && (!kHasGrid || TG == 18 || TG == 21) && TG != 40),
+                  "native_gu_fused_kernel: NT = 512 is for K-quant, Q8_0, IQ3_S and IQ3_XXS");
     constexpr int kWarps = NT / 32, kPasses = 32 / kWarps;
     // Split-bank u32 grid (IQ2_XXS=512, IQ2_XS=1024, IQ2_S=2048); IQ3_XXS=512, IQ3_S=1024 with staged sign masks.
     constexpr int kGridN = kHasGrid ? (TG == 22 ? 2048 : (TG == 17 || TG == 21) ? 1024 : 512) : 1;
@@ -6988,12 +6989,14 @@ __global__ void __launch_bounds__(NT) native_gu_fused_kernel(const unsigned long
     } else if constexpr (TG == 22) {
         stage_iq2_split<1024>(sgrid, iq2s_grid, tid, 256);
     } else if constexpr (TG == 18) {
-        sgrid[tid] = iq3xxs_grid[tid];
-        stage_iq3xxs_masks(sgrid, tid, 256);
+        if (tid < 256) sgrid[tid] = iq3xxs_grid[tid];
+        stage_iq3xxs_masks(sgrid, tid, NT);
     } else if constexpr (TG == 21) {
-        for (int i = tid; i < 512; i += 256) sgrid[i] = iq3s_grid[i];
-        sgrid[512 + tid] = (uint32_t) nib_mask((uint32_t) tid);
-        sgrid[768 + tid] = (uint32_t) nib_mask((uint32_t) tid >> 4);
+        for (int i = tid; i < 512; i += NT) sgrid[i] = iq3s_grid[i];
+        if (tid < 256) {
+            sgrid[512 + tid] = (uint32_t) nib_mask((uint32_t) tid);
+            sgrid[768 + tid] = (uint32_t) nib_mask((uint32_t) tid >> 4);
+        }
     }
     const uint8_t* blob = (const uint8_t*) grp_ptr[g];
     const float s_gate = (TG == 40 && L.tail_off) ? ld_tail_f32(blob, L.tail_off, 0) : 1.0f;
@@ -7787,11 +7790,24 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_embd / 32) * sizeof(block_q8_1);
 #define STRATA_GU_FUSED_PDL(T) launch_pdl(native_gu_fused_kernel<T>, gl, dim3(256), sh, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq)
 #define STRATA_GU_FUSED_PDL_512(T) launch_pdl(native_gu_fused_kernel<T, 512>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq)
+        static const bool iq_nt512_env = [] {
+            const char* v = std::getenv("STRATA_GU_IQ_NT512");
+            if (v != nullptr && v[0] != '\0') return v[0] != '0';
+            int dev = 0, maj = 0, mnr = 0;
+            if (cudaGetDevice(&dev) == cudaSuccess &&
+                cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
+                cudaDeviceGetAttribute(&mnr, cudaDevAttrComputeCapabilityMinor, dev) == cudaSuccess) {
+                return maj == 7 && mnr == 0;
+            }
+            (void) cudaGetLastError();
+            return false;
+        }();
         const bool nt512 = gu_nt512() && L.n_embd == 2048 && (L.gu_type == 8 || (L.gu_type >= 10 && L.gu_type <= 13)
 #ifdef STRATA_Q6K_EXPERTS
                                                                 || L.gu_type == 14
 #endif
-                                                                );   // K-quant / Q8_0 gate-up of Qwen4's width: 16 warps a block (STRATA_GU_NT512=1)
+                                                                || (iq_nt512_env && (L.gu_type == 18 || L.gu_type == 21))
+                                                                );   // K-quant / Q8_0 (and opt-in IQ3_S/IQ3_XXS) gate-up of Qwen4's width: 16 warps a block (STRATA_GU_NT512=1)
 #if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && (STRATA_VERIFY_MAX_T > 8)
         if (w64_tc_hot_gu) {
 #define STRATA_GU_FUSED_PDL_512_COLD(T) launch_pdl(native_gu_fused_kernel<T, 512, true>, gl, dim3(512), sh, s, grp_ptr, grp_start, n_groups, ent_tok, X, L, hq)
@@ -7816,6 +7832,8 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #ifdef STRATA_Q6K_EXPERTS
                 case 14: STRATA_GU_FUSED_PDL_512(14); break;
 #endif
+                case 18: STRATA_GU_FUSED_PDL_512(18); break;
+                case 21: STRATA_GU_FUSED_PDL_512(21); break;
                 default: break;
             }
         } else if (strata::core::rdna23_active()) {
@@ -8421,7 +8439,7 @@ template <> struct w2_traits<12> { static constexpr int raw_k = 256, raw_b = 144
 template <> struct w2_traits<13> { static constexpr int raw_k = 256, raw_b = 176, segw = 44, segw_s = 45, ntab = 128; };
 template <> struct w2_traits<14> { static constexpr int raw_k = 256, raw_b = 210, segw = 53, segw_s = 53, ntab = 128; };
 template <int TY> __host__ __device__ constexpr int w2_nl() { return (W2_RB * w2_traits<TY>::segw + W2_NT - 1) / W2_NT; }
-template <int TY> __host__ __device__ constexpr int w2_nl_reg() { return w2_nl<TY>(); }
+template <int TY> __host__ __device__ constexpr int w2_nl_reg() { return w2_nl<TY>() > 10 ? 2 : w2_nl<TY>(); }
 
 __device__ __forceinline__ uint32_t w2_ld_b2(const uint8_t* p) {   // 4 bytes at a 2-byte aligned address
     const uint16_t* q = reinterpret_cast<const uint16_t*>(p);
@@ -8702,7 +8720,15 @@ __global__ void __launch_bounds__(W2_NT, MIN_CTA) gemm_iq_f16_w2_kernel(const ui
     const int n0 = blockIdx.x * W2_RB;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const int wr = warp & 3, wc = warp >> 2;                     // weight rows wr*32, sorted rows wc*(CB/2)
-    const uint8_t* xb = (USE_PTRS ? ptrs.p[e] : (W + (size_t) e * expert_bytes)) + (size_t) n0 * row_bytes;
+    const uint8_t* xp = W + (size_t) e * expert_bytes;
+    if constexpr (USE_PTRS) {
+        const uint8_t* lo = (e < 4) ? ((e < 2) ? (e == 0 ? ptrs.p[0] : ptrs.p[1]) : (e == 2 ? ptrs.p[2] : ptrs.p[3]))
+                                    : ((e < 6) ? (e == 4 ? ptrs.p[4] : ptrs.p[5]) : (e == 6 ? ptrs.p[6] : ptrs.p[7]));
+        const uint8_t* hi = (e < 12) ? ((e < 10) ? (e == 8 ? ptrs.p[8] : ptrs.p[9]) : (e == 10 ? ptrs.p[10] : ptrs.p[11]))
+                                     : ((e < 14) ? (e == 12 ? ptrs.p[12] : ptrs.p[13]) : (e == 14 ? ptrs.p[14] : ptrs.p[15]));
+        xp = (e < 8) ? lo : hi;
+    }
+    const uint8_t* xb = xp + (size_t) n0 * row_bytes;
     const int nrs = K / tr::raw_k;
 
     uint32_t R[NL];

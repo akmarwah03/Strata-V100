@@ -205,6 +205,112 @@ __global__ void combine_k10_vec4_hits(const float4* parts4_, const float4* hits4
     sum.w += sh.w;
     output4[c4] = sum;
 }
+template<int MAXK4>
+__global__ void __launch_bounds__(128, 4)
+combine_cvec_gated_kernel(const float4* __restrict__ parts4_, const float* __restrict__ weights_,
+                          const float4* __restrict__ shared4_, const float* __restrict__ sg_,
+                          float* __restrict__ R_, const float* __restrict__ inj_,
+                          const float4* __restrict__ v4_, const float* __restrict__ cv_s_,
+                          const int* __restrict__ cv_on_, int cv_mode, int n4, int hc) {
+    pdl_trigger();
+    pdl_wait();
+    const int c = int(blockIdx.x);
+    const int64_t tk = int64_t(blockIdx.y);
+    const int tid = int(threadIdx.x);
+
+    const float4* parts4 = parts4_ + tk * KU * n4;
+    const float* weights = weights_ + tk * KU;
+    const float4* shared4 = shared4_ + tk * n4;
+    float4* r4 = reinterpret_cast<float4*>(R_ + (tk * hc + c) * (int64_t(n4) * 4));
+
+    const float s = *cv_s_;
+    const bool steer = (*cv_on_ != 0) && (s != 0.0f);
+    const float sh_g = __fdividef(1.0f, 1.0f + __expf(-sg_[tk]));
+    const float inj_v = inj_[tk * hc + c] / float(hc);
+    const float gw = 2.0f * (1.0f / (1.0f + expf(-inj_v)));
+
+    float rw[KU];
+#pragma unroll
+    for (int e = 0; e < KU; ++e) rw[e] = weights[e];
+
+    float4 x[MAXK4];
+    float4 vv[MAXK4];
+    float dot = 0.0f;
+
+#pragma unroll
+    for (int k = 0; k < MAXK4; ++k) {
+        const int d4 = tid + k * 128;
+        if (d4 < n4) {
+            float4 p0 = __ldg(parts4 + d4);
+            p0.x = 0.0f + p0.x; p0.y = 0.0f + p0.y; p0.z = 0.0f + p0.z; p0.w = 0.0f + p0.w;
+            float4 bo = make_float4(p0.x * rw[0], p0.y * rw[0], p0.z * rw[0], p0.w * rw[0]);
+#pragma unroll
+            for (int e = 1; e < KU; ++e) {
+                float4 p = __ldg(parts4 + int64_t(e) * n4 + d4);
+                p.x = 0.0f + p.x; p.y = 0.0f + p.y; p.z = 0.0f + p.z; p.w = 0.0f + p.w;
+                bo.x = fmaf(p.x, rw[e], bo.x);
+                bo.y = fmaf(p.y, rw[e], bo.y);
+                bo.z = fmaf(p.z, rw[e], bo.z);
+                bo.w = fmaf(p.w, rw[e], bo.w);
+            }
+            const float4 sh = __ldg(shared4 + d4);
+#if defined(__HIPCC__)
+            bo.x += sh.x * sh_g; bo.y += sh.y * sh_g; bo.z += sh.z * sh_g; bo.w += sh.w * sh_g;
+#else
+            bo.x += __fmul_rn(sh.x, sh_g);
+            bo.y += __fmul_rn(sh.y, sh_g);
+            bo.z += __fmul_rn(sh.z, sh_g);
+            bo.w += __fmul_rn(sh.w, sh_g);
+#endif
+            float4 xv = r4[d4];
+            xv.x = fmaf(bo.x, gw, xv.x);
+            xv.y = fmaf(bo.y, gw, xv.y);
+            xv.z = fmaf(bo.z, gw, xv.z);
+            xv.w = fmaf(bo.w, gw, xv.w);
+            x[k] = xv;
+            if (steer) {
+                const float4 vk = __ldg(v4_ + d4);
+                vv[k] = vk;
+                if (cv_mode == 0) {
+                    dot = fmaf(xv.x, vk.x, dot);
+                    dot = fmaf(xv.y, vk.y, dot);
+                    dot = fmaf(xv.z, vk.z, dot);
+                    dot = fmaf(xv.w, vk.w, dot);
+                }
+            }
+        }
+    }
+
+    if (steer && cv_mode == 0) {
+        __shared__ float part[4];
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) dot += __shfl_xor_sync(0xffffffffu, dot, o);
+        if ((tid & 31) == 0) part[tid >> 5] = dot;
+        __syncthreads();
+        dot = ((part[0] + part[1]) + (part[2] + part[3])) * s;
+    }
+
+#pragma unroll
+    for (int k = 0; k < MAXK4; ++k) {
+        const int d4 = tid + k * 128;
+        if (d4 < n4) {
+            float4 xv = x[k];
+            if (steer) {
+                const float4 vk = vv[k];
+                if (cv_mode == 0) {
+                    xv.x = fmaf(-dot, vk.x, xv.x);
+                    xv.y = fmaf(-dot, vk.y, xv.y);
+                    xv.z = fmaf(-dot, vk.z, xv.z);
+                    xv.w = fmaf(-dot, vk.w, xv.w);
+                } else {
+                    xv.x += vk.x; xv.y += vk.y; xv.z += vk.z; xv.w += vk.w;
+                }
+            }
+            r4[d4] = xv;
+        }
+    }
+}
+
 bool valid_span(const void* p, size_t bytes) {
     const auto address = reinterpret_cast<uintptr_t>(p);
     return p && address % alignof(float) == 0 && bytes <= UINTPTR_MAX - address;
@@ -220,9 +326,8 @@ bool vec4_combine_supported(const float* parts, const float* shared, const float
 template<bool ZADD, bool GATED>
 void launch_combine(const float* parts, const float* weights, const float* shared, float* output,
                     int64_t n_embd, int64_t k, int n_tok, cudaStream_t s, const float* sg = nullptr) {
-    // 0.1.75.1 ran the zero-add / gated combines on the scalar kernel; their vec4 forms are #8211 parts (opt-in, strata/core/nv8211.hpp)
-    if (vec4_combine_supported(parts, shared, output, n_embd, k) && (!GATED || shared != nullptr) &&
-        ((!ZADD && !GATED) || strata::nv8211_current())) {
+    // 0.1.75.1 ran the zero-add / gated combines on the scalar kernel; their vec4 forms are bit-identical and also win on sm_70.
+    if (vec4_combine_supported(parts, shared, output, n_embd, k) && (!GATED || shared != nullptr)) {
         const int64_t n4 = n_embd >> 2;
         launch_pdl(combine_k_vec4<ZADD, GATED>, dim3(unsigned((n4 + 127) / 128), (unsigned) n_tok), dim3(128), 0, s,
                    reinterpret_cast<const float4*>(parts), weights, reinterpret_cast<const float4*>(shared),
@@ -300,6 +405,28 @@ void native_moe_combine_multi_hits(const float* hits, const float* weights, cons
     if (!stream || n_embd <= 0 || k < 1 || k > 15 || n_tok < 1)
         throw std::invalid_argument("native MoE combine (hits) requires a stream, width, 1..15 experts, tokens");
     launch_combine<true, false>(hits, weights, shared, output, n_embd, k, n_tok, static_cast<cudaStream_t>(stream));
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
+}
+void native_moe_combine_cvec_gated(const float* hits, const float* weights, const float* shared,
+                                   const float* shared_gate, float* R, const float* inj,
+                                   const float* cv_v, const float* cv_s, const int* cv_on,
+                                   int cv_mode, int64_t n_embd, int hc, int k, int n_tok, void* stream) {
+    if (!stream || k != KU || n_embd <= 0 || (n_embd & 3) != 0 || n_embd > 4096 || hc < 1 || n_tok < 1 ||
+        !hits || !weights || !shared || !shared_gate || !R || !inj || !cv_v || !cv_s || !cv_on)
+        throw std::invalid_argument("native_moe_combine_cvec_gated: invalid arguments");
+    const int n4 = int(n_embd >> 2);
+    const dim3 grid((unsigned) hc, (unsigned) n_tok);
+    const auto s = static_cast<cudaStream_t>(stream);
+    if (n4 <= 512) {
+        launch_pdl(combine_cvec_gated_kernel<4>, grid, dim3(128), 0, s,
+                   reinterpret_cast<const float4*>(hits), weights, reinterpret_cast<const float4*>(shared),
+                   shared_gate, R, inj, reinterpret_cast<const float4*>(cv_v), cv_s, cv_on, cv_mode, n4, hc);
+    } else {
+        launch_pdl(combine_cvec_gated_kernel<8>, grid, dim3(128), 0, s,
+                   reinterpret_cast<const float4*>(hits), weights, reinterpret_cast<const float4*>(shared),
+                   shared_gate, R, inj, reinterpret_cast<const float4*>(cv_v), cv_s, cv_on, cv_mode, n4, hc);
+    }
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }

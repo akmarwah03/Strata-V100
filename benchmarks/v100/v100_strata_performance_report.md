@@ -600,4 +600,44 @@ Raw results in `v0229_ab_results.json`:
 - **`STRATA_GU_NT512=1` (`sm_70` default):** Bit-exact identical token trajectories and acceptance counts, beating `NT=256` on **6/6 prompts (`+2.3%` mean)** and beating `v0.2.27` Round-6 (`189.40`) on **6/6 prompts**, pushing `T=4` verify to `11 ms` and `T=8` to **`16 ms` (`-6 ms / -27.3%` vs pre-Round-6 `22 ms`)**.
 - **2026-12-07 Unsloth MTP vs DFlash2 `Q4_0`:** Grafting the new MTP weights lifts MTP **`+4.0%` overall** (`+9.7%` reasoning `2.44→2.67` tok/win, `+9.5%` full-swa `1.78→1.94`, `+5.8%` prose `1.90→2.00`, `+4.0%` 60k `2.46→2.56`) — actually edging out DFlash2 on prose, full-swa, and 60k! Overall **DFlash2 `Q4_0`** remains **`+8.2%` faster** (`190.93` vs `176.43` mean), dominating code-edit (**`312.3` vs `251.9`, `+24.0%`**) and reasoning (**`245.1` vs `204.0`, `+20.1%`**) while using `570 MiB` less VRAM.
 
+---
+
+## 17. `Qwen4-35B-A3B-GSQ-RCO-IQ3_S` Uncensored (`alesha-pro`) + Volta `sm_70` Round-7 Optimizations
+
+Replaced `UD-Q4_K_XL` with `alesha-pro/Qwen4-35B-A3B-GSQ-RCO-IQ3_S` (`15.47 GiB` trunk + `qwen4-35b-a3b-cvec-nht.gguf` projection control vector on layers `1..39`, sharing the SHA-256-identical `10.73 GiB` `ngram-IQ4_NL` PLE table and BF16 `mmproj` with `SC117 UD-Q4_K_M`).
+
+### 17.1 Baseline `nsys` Profile & Root Cause of `IQ3_S` vs `UD-Q4_K_XL` Gap
+Profiling `GSQ-RCO-IQ3_S` with `nsys --cuda-graph-trace=node` and `cuobjdump --dump-resource-usage` revealed why `GSQ-RCO-IQ3_S` started slower than `UD-Q4_K_XL` (`173.23` vs `190.93 tok/s`, `T=8` verify `20 ms` vs `16 ms`):
+1. **Dense layers are `Q5_K`/`Q4_K`/`IQ4_XS` instead of `Q8_0` (`256 ms` in `nsys`):** Only 46 `Q8_0` matrices remain (`attn_qkv`, `attn_gate`, `ssm_out`, `attn_q`, `attn_output` are K-quants/`IQ4_XS`), which ran SIMT `dp4a` `native_mmvq_il` at `~160–210 GB/s` at `T=5..8` plus `native_q8_1_interleave_kernel`.
+2. **`IQ3_S`/`IQ3_XXS` MoE gate/up (`245 ms` in `nsys`):** `native_gu_fused_kernel<21/18, 256>` compiled at `REG:80` (24 warps/SM) and did not participate in `STRATA_GU_NT512`.
+3. **Prefill `gemm_iq_f16_w2_kernel<21>` (`355.3 ms`, #1 prefill kernel):** Compiled with **`REG:128 STACK:304`** from by-value dynamic `ptrs.p[e]` (`+128 B`) + `R[14]` live across WMMA, and 3 layers (`IQ3_XXS`/`IQ2_S` down) fell back to `gemm_iq_f16_grouped_kernel`.
+4. **39 control-vector projections per window (`50.2 ms` `cvec_kernel` + `23.5 ms` scalar `combine<1,1>`):** Ran sequentially with a full `bo_` HBM2 write/read round-trip on every steered layer.
+
+### 17.2 Round-7 Volta `sm_70` Kernels & `cuobjdump` Audit (`4cab22c`)
+
+| Opt | File | Kernel / Change | `cuobjdump` (`sm_70`) | Verified Gain |
+|---|---|---|---|---|
+| **1** | `native_mmvq.cu` | 8-warp (256-thread) 16-row / 16-way K-split zero-shuffle Volta `HMMA.884` kernels for **`Q4_K`, `Q5_K`, `Q6_K`, `IQ4_XS`** with FP16 vector scale-unpacking and shape-aware dispatch (`Q4_K`/`Q5_K` `T>=5`, `Q6_K` `n_out>=4096 T>=4`, `IQ4_XS` `n_out>=4096 T>=7`) | `Q4_K/Q5_K/Q6_K: REG:48 STACK:0 SHARED:12672`<br>`IQ4_XS: REG:46 STACK:0 SHARED:12672` | **`1.59×` `Q4_K`**, **`1.51×` `Q5_K`**, **`1.30×` `Q6_K`**, **`1.19×` `IQ4_XS`** vs `native_mmvq_il` at `T=8` (skips `q8_1_interleave`; `rel_rms = 3.1–3.7e-4`) |
+| **2** | `iq_kernels.cu` | Extended `STRATA_GU_NT512` (`STRATA_GU_IQ_NT512`, default ON for `sm_70`) to **`IQ3_S (21)` and `IQ3_XXS (18)`** in `native_gu_fused_kernel` | `<21, 512>` & `<18, 512>`: **`REG:64 STACK:0`** *(down from `REG:80`)* | **6/6 prompt win** (`+0.84%` mean, `-1 to -2 ms` across all window widths, bit-identical) |
+| **3** | `native_moe.cu`, `verify.cpp`, `cvec.cu`, `nv_defaults.cpp` | Fused decode **`combine_cvec_gated_kernel<4>`** (eliminates 34 standalone `cvec` launches + `bo_` HBM2 round-trips per decode window) + `float4` `combine_k_vec4` on remaining 6 layers + `cvec_vec4_kernel` (`-40%` vs scalar `cvec_kernel`, `rel_rms=1.1e-8`) + Volta default `STRATA_CVEC_FUSE=1` | `combine_cvec_gated<4>: REG:89 STACK:0`<br>`cvec_vec4: REG:80 STACK:0` | **`-0.12 to -0.29 ms/window`** decode on `prose`/`full-swa`/`reasoning`/`60k` + **`+1.0–1.5%`** prefill |
+| **4** | `iq_kernels.cu`, `prefill.cpp` | Eliminated dynamic `ptrs.p[e]` stack copy via branchless binary-tree selector + `w2_nl_reg` cap (`2`) in `gemm_iq_f16_w2_kernel` + enabled `IQ3_XXS (18)` & `IQ2_S (22)` in `wmma_down_type()` (40/40 layers on `WMMA2`) | `<21>`: `STACK:304 → 128`<br>`<18>/<22>`: `STACK:136 → 8` | **`gemm_iq_f16_w2<21>` `-13.1%`** (`251.6 → 218.7 µs`); `8K` prefill **`+10.9%`**, `60K` prefill **`+8.4%`** |
+
+### 17.3 End-to-End Reddit 6-Case A/B (`Qwen4-35B-A3B-GSQ-RCO-IQ3_S` Uncensored, 100% VRAM, `256K int8` KV, `DFlash2 Q4_0`)
+
+Raw results in `qwen4_gsq_iq3s_ab.json`:
+
+| Arm | `prose` | `full-swa` | `reasoning` | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | `8K` / `60K` Prefill (t/s) | Steady `verify` `ms/win` (`prose` / `reason` / `code`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`base` *(pre-Round-7 `v0.2.29`)*** | 137.8 | 126.7 | 213.5 | 269.4 | 154.0 | 138.0 | **173.23** | `3,569 / 3,792` | `10.71 / 13.62 / 18.61 ms` |
+| `opt_v1` *(4-warp HMMA + WMMA2 + `cvec_vec4`)* | 144.4 | 129.4 | 222.3 | 301.3 | 148.5 | 146.6 | **182.08 (+5.1%)** | `3,895 / 4,062` | `10.70 / 13.01 / 17.39 ms` |
+| `opt_v2_nt256` *(+ `CVEC_FUSE=1` + `Q5_K T>=5`)* | 140.1 | 133.7 | 227.9 | 307.8 | 139.0 | 171.0 | **186.58 (+7.7%)** | `3,926 / 4,120` | `10.58 / 13.03 / 17.00 ms` |
+| **`opt_v2_nt512` *(+ `IQ3_S/IQ3_XXS NT=512`)*** | 141.6 | 135.3 | 229.9 | **309.2** | 140.3 | **172.6** | **188.15 (+8.6%)** | **`3,957 / 4,112`** | `10.46 / 12.90 / 16.90 ms` |
+| **`opt_v3_fused` *(+ 8-warp HMMA + fused `combine+cvec`)*** | **148.8** | 133.5 | **244.0** | 305.2 | 140.5 | 138.1 | **185.02 (+6.8%)** | `3,942 / 4,106` | **`10.26 / 12.61 / 17.15 ms`** |
+| **`opt_v3_prod` *(production flags, timing OFF — DEPLOYED)*** | **148.9** | 133.7 | 216.3 | 305.2 | 140.3 | 158.1 | **183.75 (+6.1%)** | `3,927 / 4,100` | — |
+
+- **Live production verification (`strata-iq3-xxs.service`, `1 × 262144` `int8` KV + 100% VRAM experts + `DFlash2 Q4_0` + `strata-vision` warm on GPU):**
+  - **VRAM:** **`22,074 / 32,768 MiB` used — `10,421 MiB` (`10.2 GiB`) free headroom** (enabling up to **`512K` `int8` KV context** via Engine Room preset `1 × 524288`!)
+  - **Live Text:** **`170.0 tok/s`** | **Live Code:** **`273.4 tok/s`** | **Live GPU Vision:** **`0.23 s`** (`'Red'`)
+
+
 

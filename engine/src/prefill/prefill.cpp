@@ -2093,7 +2093,7 @@ inline bool wmma_down_type(int dt, int64_t k_ff) {
 #ifdef STRATA_Q6K_EXPERTS
     if (dt == 14) return true;
 #endif
-    return dt == 12 || dt == 13 || dt == 21 || dt == 23;
+    return dt == 12 || dt == 13 || dt == 18 || dt == 21 || dt == 22 || dt == 23;
 }
 // Tesla P100 (GP100, compute capability 6.0; the STRATA_EXPERIMENTAL_SM60 build): the prompt experts take the FP16 path
 // by default instead of MMQ, with the few-row experts (fewrows.hpp) on the quantized grouped kernels.  GP100 has no

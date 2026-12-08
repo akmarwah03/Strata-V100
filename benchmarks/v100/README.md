@@ -1,6 +1,6 @@
 # Strata-V100 — Tesla V100 32GB (`sm_70`) Optimizations & Benchmarks
 
-This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) adds custom **NVIDIA Volta (`sm_70`)** CUDA kernel/prefill optimizations (Round-5b + Round-6 `HMMA.884` + `STRATA_GU_NT512` `REG:64 STACK:0` Volta default), along with reproducible Tesla V100 32GB benchmarks and live-workload profiling data.
+This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / engine `0.1.77`) adds custom **NVIDIA Volta (`sm_70`)** CUDA kernel/prefill optimizations (Round-5b + Round-6 `HMMA.884` + Round-7 8-warp K-quant/`IQ4_XS` `HMMA.884`, `IQ3_S`/`IQ3_XXS` `NT=512`, and fused decode `combine+cvec`), along with reproducible Tesla V100 32GB benchmarks and live-workload profiling data.
 
 ---
 
@@ -33,6 +33,11 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / 
      - **QSA `G=8` Zero-Waste `HMMA`** (`qsa_prompt_attn.cu`, `kRB = (G <= 8 ? 1 : 2)`): eliminates 50% zero-padded `HMMA` & softmax ops on Qwen4 (`52.4 → 48.75 µs` at `n_q=8`).
      - **`q8sm60` `even_lane` (`NCOLS <= 5`) + `kernel_k2048` (`K >= 4096, NCOLS >= 6`)** (`q8_sm60.cuh`): **`1.30×` faster** on `K=4096, N=2048` (`30.57 → 23.51 µs` at `T=8`).
      - **`STRATA_GU_NT512` Default ON for Volta `sm_70`** (`iq_kernels.cu`): `NT=512` compiles `Q4_K`/`Q5_K` MoE decode from `REG:98`/`STACK:16` down to **`REG:64 STACK:0` (32 warps/SM, double Volta occupancy)**, winning **6/6 prompts (`+2.3%` bit-exact)** and dropping `T=8` verify to **`16 ms`**.
+   - **Round-7 Volta `sm_70` `IQ3_S` / K-Quant & Control-Vector Optimizations (all `STACK:0 LOCAL:0`, ON by default on `sm_70`):**
+     - **8-Warp Zero-Shuffle Volta `HMMA.884` for `Q4_K`, `Q5_K`, `Q6_K`, `IQ4_XS`** (`native_mmvq.cu`, `REG:46–48 STACK:0 SHARED:12672`): 16-row / 16-way K-split with FP16 vector scale-unpacking and shape-aware dispatch → **`1.59×` `Q4_K`**, **`1.51×` `Q5_K`**, **`1.30×` `Q6_K`**, **`1.19×` `IQ4_XS`** vs `native_mmvq_il` at `T=8` while skipping `native_q8_1_interleave_kernel`.
+     - **`IQ3_S (21)` / `IQ3_XXS (18)` `NT=512` MoE Gate/Up** (`iq_kernels.cu`, `STRATA_GU_IQ_NT512` default ON for `sm_70`): compiles to **`REG:64 STACK:0`** (up from `REG:80`), winning **6/6 prompts** bit-identically.
+     - **Fused Decode `combine_cvec_gated_kernel` + `cvec_vec4_kernel` + `STRATA_CVEC_FUSE=1`** (`native_moe.cu`, `verify.cpp`, `cvec.cu`, `nv_defaults.cpp`): eliminates 34 standalone `cvec` launches + `bo_` HBM2 round-trips per decode window (`-0.12` to `-0.29 ms/window`), vectorizes remaining `combine` calls (`float4`), speeds up standalone `cvec` by `-40%`, and fuses prefill `cvec` (`+1.0–1.5%`).
+     - **`WMMA2` `IQ3_XXS`/`IQ2_S` + Stack-Spill Reduction** (`iq_kernels.cu`, `prefill.cpp`): eliminates dynamic `WmmaPtrTable` stack copy + `w2_nl_reg` cap (`STACK:304 → 128` on `<21>`, `STACK:136 → 8` on `<18>/<22>`) and brings **40/40 layers** onto `WMMA2` (`8K` prefill **`+10.9%`**, `60K` prefill **`+8.4%`** to **`4,112 t/s`**).
 2. **Upstream `v0.2.29` Integration:**
    - Includes Qwen4 `q4_lite` CUDA DFlash2 (PR `#7927` + `#7929`), quoted `</think>` empty-answer fix (`a16119da`), and native support for Qwen's 2026-12-07 updated MTP draft layer (`graft_mtp.py`).
 
@@ -40,7 +45,20 @@ This fork of [Niko1221/Strata](https://github.com/Niko1221/Strata) (`v0.2.29` / 
 
 ## Headline Benchmark Results (Tesla V100 32GB)
 
-### 0. Strata `v0.2.29` (`sm_70` + Round-6 + `STRATA_GU_NT512`) & Unsloth 2026-12-07 MTP A/B (Reddit Prompt Suite)
+### 0. Strata `v0.2.29` Round-7 (`Qwen4-35B-A3B-GSQ-RCO-IQ3_S` Uncensored, `cvec-nht` layers `1..39`, `10.2 GiB` Free VRAM)
+`10,240/10,240` experts 100% VRAM (`12.22 GiB`), `256K int8` KV, `DFlash2 Q4_0`, `40K` EN vocab, `temperature=0.0`. Raw JSON in [`results/qwen4_gsq_iq3s_ab.json`](results/qwen4_gsq_iq3s_ab.json):
+
+| Arm (`GSQ-RCO-IQ3_S` Uncensored) | `prose` | `full-swa` | `reasoning` | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | `8K` / `60K` Prefill | Steady `verify` `ms/win` (`prose`/`reason`/`code`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `base` *(pre-Round-7 `v0.2.29`)* | 137.8 | 126.7 | 213.5 | 269.4 | 154.0 | 138.0 | **173.23** | `3,569 / 3,792` | `10.71 / 13.62 / 18.61 ms` |
+| `opt_v1` *(4-warp HMMA + WMMA2 + `cvec_vec4`)* | 144.4 | 129.4 | 222.3 | 301.3 | 148.5 | 146.6 | **182.08 (+5.1%)** | `3,895 / 4,062` | `10.70 / 13.01 / 17.39 ms` |
+| **`opt_v2_nt512` *(+ `CVEC_FUSE=1` + `IQ3_S NT=512`)*** | 141.6 | 135.3 | 229.9 | **309.2** | 140.3 | **172.6** | **188.15 (+8.6%)** | **`3,957 / 4,112`** | `10.46 / 12.90 / 16.90 ms` |
+| **`opt_v3_fused` *(+ 8-warp HMMA + fused `combine+cvec`)*** | **148.8** | 133.5 | **244.0** | 305.2 | 140.5 | 138.1 | **185.02 (+6.8%)** | `3,942 / 4,106` | **`10.26 / 12.61 / 17.15 ms`** |
+| **`opt_v3_prod` *(production flags — deployed)*** | **148.9** | 133.7 | 216.3 | 305.2 | 140.3 | 158.1 | **183.75 (+6.1%)** | `3,927 / 4,100` | — |
+
+- **Live production verification** (`1 × 262144` `int8` KV + GPU vision warm): **`22,074 / 32,768 MiB`** used (**`10,421 MiB` / `10.2 GiB` free VRAM**, supporting up to `512K` `int8` KV), **`170.0 tok/s`** text, **`273.4 tok/s`** code, **`0.23 s`** GPU vision.
+
+### 0b. Strata `v0.2.29` (`sm_70` + Round-6 + `STRATA_GU_NT512`) & Unsloth 2026-12-07 MTP A/B (`UD-Q4_K_XL`)
 Same binary (`10,240/10,240` experts 100% VRAM, `256K int8` KV, `40K` EN vocab, `temperature=0.0`). Raw JSON in [`results/qwen4_v0229_ab.json`](results/qwen4_v0229_ab.json):
 
 | Arm (`v0.2.29` `sm_70` + Round-6) | `prose` | `full-swa` | `reasoning` | `code-edit` | `8k` ctx | `60k` ctx | 6-Case Mean | Verify Window (`T=1..8 ms`) |

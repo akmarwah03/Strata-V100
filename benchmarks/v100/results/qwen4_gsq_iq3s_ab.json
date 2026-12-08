@@ -1,0 +1,426 @@
+{
+  "model": "alesha-pro/Qwen4-35B-A3B-GSQ-RCO-IQ3_S (cvec-nht layers 1..39)",
+  "gpu": "Tesla PG500-216 (V100 32GB sm_70)",
+  "arms": {
+    "base": {
+      "name": "base",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 317.6,
+          "completion_tokens": 256,
+          "gen_tps": 137.8,
+          "ttft_s": 0.256,
+          "wall_s": 2.084,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, something vegetal, like kelp left to rot"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3259.6,
+          "completion_tokens": 256,
+          "gen_tps": 126.7,
+          "ttft_s": 1.011,
+          "wall_s": 2.999,
+          "text_head": "**The Reversion**\n\nElias had been told the line was abandoned, but the word felt wrong standing beside it. The rails were still there\u00e2\u0080\u0094two parallel sentences w"
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 308.6,
+          "completion_tokens": 256,
+          "gen_tps": 213.5,
+          "ttft_s": 0.245,
+          "wall_s": 1.422,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999) whose digits strictly increase left to right, and divisible by 3.\n\nDigits strictly increasing means "
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 586.3,
+          "completion_tokens": 113,
+          "gen_tps": 269.4,
+          "ttft_s": 0.385,
+          "wall_s": 0.756,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3569.1,
+          "completion_tokens": 64,
+          "gen_tps": 154.0,
+          "ttft_s": 2.403,
+          "wall_s": 2.785,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas are general yet surprising, how good design serves real users rather than abstract ide"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 3791.9,
+          "completion_tokens": 64,
+          "gen_tps": 138.0,
+          "ttft_s": 16.042,
+          "wall_s": 16.469,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\n(The document itself is a large collection of Paul Graham essays \u00e2\u0080\u0094 on startup hubs, corporate development, philosophy, design, Li"
+        }
+      },
+      "mean_gen_tps": 173.23
+    },
+    "opt_v1": {
+      "name": "opt_v1",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 369.8,
+          "completion_tokens": 256,
+          "gen_tps": 144.4,
+          "ttft_s": 0.227,
+          "wall_s": 1.968,
+          "text_head": "# The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, cork rot, and beneath it a faint sweetnes"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3592.1,
+          "completion_tokens": 256,
+          "gen_tps": 129.4,
+          "ttft_s": 0.918,
+          "wall_s": 2.862,
+          "text_head": "**The Gauge**\n\nElias had been walking the abandoned railway for three days before he found the first station house, and by then he understood why no one had bot"
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 322.9,
+          "completion_tokens": 256,
+          "gen_tps": 222.3,
+          "ttft_s": 0.236,
+          "wall_s": 1.364,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nStrictly increasing digits means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 712.7,
+          "completion_tokens": 113,
+          "gen_tps": 301.3,
+          "ttft_s": 0.323,
+          "wall_s": 0.652,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3894.7,
+          "completion_tokens": 64,
+          "gen_tps": 148.5,
+          "ttft_s": 2.203,
+          "wall_s": 2.603,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas are general yet surprising, how good design differs from research by focusing on users"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4062.4,
+          "completion_tokens": 64,
+          "gen_tps": 146.6,
+          "ttft_s": 14.975,
+          "wall_s": 15.379,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\nThe document is a collection of Paul Graham essays (and a second document of the same material) covering topics like how to create "
+        }
+      },
+      "mean_gen_tps": 182.08
+    },
+    "opt_v2_nt256": {
+      "name": "opt_v2_nt256",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 351.8,
+          "completion_tokens": 256,
+          "gen_tps": 140.1,
+          "ttft_s": 0.235,
+          "wall_s": 2.031,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, something vegetal, like kelp left to rot"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3625.8,
+          "completion_tokens": 256,
+          "gen_tps": 133.7,
+          "ttft_s": 0.909,
+          "wall_s": 2.79,
+          "text_head": "**The Re tracing of the Voss Line**\n\nElda found the first culvert on a Tuesday in late October, when the birch leaves had already dropped and the ground was har"
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 322.9,
+          "completion_tokens": 256,
+          "gen_tps": 227.9,
+          "ttft_s": 0.237,
+          "wall_s": 1.336,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nStrictly increasing digits means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 738.8,
+          "completion_tokens": 113,
+          "gen_tps": 307.8,
+          "ttft_s": 0.313,
+          "wall_s": 0.635,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3925.6,
+          "completion_tokens": 64,
+          "gen_tps": 139.0,
+          "ttft_s": 2.186,
+          "wall_s": 2.616,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas are general yet surprising, how good design differs from research by focusing on users"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4120.0,
+          "completion_tokens": 64,
+          "gen_tps": 171.0,
+          "ttft_s": 14.769,
+          "wall_s": 15.108,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\n(Note: neither the \"ORCHID relay recovery code\" nor the \"registered status color\" appears anywhere in the document \u00e2\u0080\u0094 the document"
+        }
+      },
+      "mean_gen_tps": 186.58
+    },
+    "opt_v2_nt512": {
+      "name": "opt_v2_nt512",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 336.4,
+          "completion_tokens": 256,
+          "gen_tps": 141.6,
+          "ttft_s": 0.243,
+          "wall_s": 2.021,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, something vegetal, like kelp left to rot"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3571.3,
+          "completion_tokens": 256,
+          "gen_tps": 135.3,
+          "ttft_s": 0.922,
+          "wall_s": 2.78,
+          "text_head": "**The Re tracing of the Voss Line**\n\nElda found the first culvert on a Tuesday in late October, when the birch leaves had already dropped and the ground was har"
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 323.5,
+          "completion_tokens": 256,
+          "gen_tps": 229.9,
+          "ttft_s": 0.235,
+          "wall_s": 1.326,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nStrictly increasing digits means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 754.3,
+          "completion_tokens": 113,
+          "gen_tps": 309.2,
+          "ttft_s": 0.308,
+          "wall_s": 0.628,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3957.0,
+          "completion_tokens": 64,
+          "gen_tps": 140.3,
+          "ttft_s": 2.168,
+          "wall_s": 2.594,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas are general yet surprising, how good design differs from research by focusing on users"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4111.8,
+          "completion_tokens": 64,
+          "gen_tps": 172.6,
+          "ttft_s": 14.796,
+          "wall_s": 15.133,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\n(Note: neither the \"ORCHID relay recovery code\" nor the \"registered status color\" appears anywhere in the document \u00e2\u0080\u0094 the document"
+        }
+      },
+      "mean_gen_tps": 188.15
+    },
+    "opt_v3_nofuse": {
+      "name": "opt_v3_nofuse",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 363.1,
+          "completion_tokens": 256,
+          "gen_tps": 142.1,
+          "ttft_s": 0.228,
+          "wall_s": 2.0,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, cork rot, something sweet and chemical b"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3626.2,
+          "completion_tokens": 256,
+          "gen_tps": 136.6,
+          "ttft_s": 0.912,
+          "wall_s": 2.749,
+          "text_head": "**The Retrace**\n\nElias had been hired to map the Voss Corridor, a hundred-mile stretch of abandoned railway that had been dead for forty years, and he had accep"
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 314.4,
+          "completion_tokens": 256,
+          "gen_tps": 213.1,
+          "ttft_s": 0.242,
+          "wall_s": 1.419,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nStrictly increasing digits means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 746.4,
+          "completion_tokens": 113,
+          "gen_tps": 307.7,
+          "ttft_s": 0.311,
+          "wall_s": 0.632,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3954.2,
+          "completion_tokens": 64,
+          "gen_tps": 141.6,
+          "ttft_s": 2.17,
+          "wall_s": 2.592,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas come from adding small increments of novelty to general concepts, how good design diff"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4116.1,
+          "completion_tokens": 64,
+          "gen_tps": 130.2,
+          "ttft_s": 14.781,
+          "wall_s": 15.239,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\nThe document is a large collection of Paul Graham essays and notes\u00e2\u0080\u0094covering topics like how to create a Silicon Valley, dealing w"
+        }
+      },
+      "mean_gen_tps": 178.55
+    },
+    "opt_v3_fused": {
+      "name": "opt_v3_fused",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 365.0,
+          "completion_tokens": 256,
+          "gen_tps": 148.8,
+          "ttft_s": 0.229,
+          "wall_s": 1.917,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, something vegetal, like kelp left too lo"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3640.1,
+          "completion_tokens": 256,
+          "gen_tps": 133.5,
+          "ttft_s": 0.912,
+          "wall_s": 2.791,
+          "text_head": "The letter arrived in a manila envelope with the railway company's logo half-torn away, and Elise held it up to the window light as though the photocopy of the "
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 326.8,
+          "completion_tokens": 256,
+          "gen_tps": 244.0,
+          "ttft_s": 0.233,
+          "wall_s": 1.259,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nDigits strictly increasing means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 740.2,
+          "completion_tokens": 113,
+          "gen_tps": 305.2,
+          "ttft_s": 0.312,
+          "wall_s": 0.637,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3942.1,
+          "completion_tokens": 64,
+          "gen_tps": 140.5,
+          "ttft_s": 2.176,
+          "wall_s": 2.602,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas come from adding small increments of novelty to general concepts, how good design diff"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4106.3,
+          "completion_tokens": 64,
+          "gen_tps": 138.1,
+          "ttft_s": 14.819,
+          "wall_s": 15.247,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\nThe document is a large collection of Paul Graham essays and notes \u00e2\u0080\u0094 covering how to create a Silicon Valley, dealing with corpor"
+        }
+      },
+      "mean_gen_tps": 185.02
+    },
+    "opt_v3_prod": {
+      "name": "opt_v3_prod",
+      "cases": {
+        "prose": {
+          "prompt_tokens": 70,
+          "prompt_tps": 351.9,
+          "completion_tokens": 256,
+          "gen_tps": 148.9,
+          "ttft_s": 0.236,
+          "wall_s": 1.923,
+          "text_head": "## The First Storm\n\nThe cork came free with a wet groan, and the smell hit him before anything else\u00e2\u0080\u0094brine gone stale, something vegetal, like kelp left too lo"
+        },
+        "full-swa": {
+          "prompt_tokens": 3137,
+          "prompt_tps": 3623.7,
+          "completion_tokens": 256,
+          "gen_tps": 133.7,
+          "ttft_s": 0.915,
+          "wall_s": 2.791,
+          "text_head": "The letter arrived in a manila envelope with the railway company's logo half-torn away, and Elise held it up to the window light as though the photocopy of the "
+        },
+        "reasoning": {
+          "prompt_tokens": 67,
+          "prompt_tps": 327.9,
+          "completion_tokens": 256,
+          "gen_tps": 216.3,
+          "ttft_s": 0.233,
+          "wall_s": 1.394,
+          "text_head": "We need positive integers below 1,000,000 (so 1 to 999,999), with strictly increasing digits left to right, divisible by 3.\n\nStrictly increasing digits means di"
+        },
+        "code-edit": {
+          "prompt_tokens": 194,
+          "prompt_tps": 689.9,
+          "completion_tokens": 113,
+          "gen_tps": 305.2,
+          "ttft_s": 0.331,
+          "wall_s": 0.656,
+          "text_head": "def active(records):\n    \"\"\"Return all active items.\"\"\"\n    return [item for item in records if item.active]\n\ndef by_name(records):\n    \"\"\"Index all items by na"
+        },
+        "8k": {
+          "prompt_tokens": 8407,
+          "prompt_tps": 3926.7,
+          "completion_tokens": 64,
+          "gen_tps": 140.3,
+          "ttft_s": 2.184,
+          "wall_s": 2.611,
+          "text_head": "These collected essays by Paul Graham explore how the most valuable ideas come from adding small increments of novelty to general concepts, how good design diff"
+        },
+        "60k": {
+          "prompt_tokens": 60500,
+          "prompt_tps": 4099.9,
+          "completion_tokens": 64,
+          "gen_tps": 158.1,
+          "ttft_s": 14.839,
+          "wall_s": 15.209,
+          "text_head": "ORCHID=493817; COLOR=COBALT\n\n(The document itself contains no mention of an \"ORCHID relay recovery code\" or a \"registered status color\" \u00e2\u0080\u0094 it is a collection o"
+        }
+      },
+      "mean_gen_tps": 183.75
+    }
+  }
+}
